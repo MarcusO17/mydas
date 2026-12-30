@@ -66,10 +66,18 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
   --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-press: 120ms;
+  --duration-hover: 200ms;
   --duration-state: 240ms;
+  --duration-page-out: 110ms;
+  --duration-page-in: 320ms;
   --duration-reveal: 380ms;
   --duration-panel: 420ms;
-  --delay-beat: 50ms;
+  --delay-beat: 45ms;
+
+  /* Elevation & Glow Tokens */
+  --shadow-float: 0 10px 26px -10px rgba(20, 22, 20, 0.10), 0 3px 10px -4px rgba(20, 22, 20, 0.06);
+  --shadow-mini: 0 6px 16px -8px rgba(20, 22, 20, 0.12);
+  --shadow-accent-glow: 0 8px 22px -6px rgba(135, 185, 25, 0.38);
 }
 
 .dark {
@@ -100,6 +108,11 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
   --caution: #F2B84B;            /* Warm amber */
   --caution-subtle: #F2B84B1A;
   --destructive: #F05252;
+
+  /* Dark-Mode Elevation & Acid-Lime Glow */
+  --shadow-float: 0 14px 32px -12px rgba(0, 0, 0, 0.58), 0 4px 12px -4px rgba(0, 0, 0, 0.40);
+  --shadow-mini: 0 8px 18px -8px rgba(0, 0, 0, 0.48);
+  --shadow-accent-glow: 0 8px 24px -6px rgba(195, 245, 80, 0.30);
 }
 
 @theme inline {
@@ -150,7 +163,10 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-press: 0ms;
+    --duration-hover: 0ms;
     --duration-state: 0ms;
+    --duration-page-out: 0ms;
+    --duration-page-in: 0ms;
     --duration-reveal: 0ms;
     --duration-panel: 0ms;
     --delay-beat: 0ms;
@@ -185,23 +201,28 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
 
 ## 4. Motion & Pacing (Weighted Smooth)
 
-* **Easing curve:** `--ease-editorial` (`cubic-bezier(0.22, 1, 0.36, 1)`) — smooth, damped deceleration with no bouncy springs.
-* **Immediate touch, delayed settle:** Hover, focus, and press states respond instantly (`120ms`, `0ms` delay). Larger reveals carry a subtle `40ms–60ms` beat before gliding into rest.
+* **Easing curves:** `--ease-editorial` (`cubic-bezier(0.22, 1, 0.36, 1)`) for sliding indicators, hover lifts, and buttons; `--ease-settle` (`cubic-bezier(0.16, 1, 0.3, 1)`) for page entrances, staggered bento reveals, and overlays. No bouncy springs.
+* **Immediate touch, graceful page beat:** Hover, press, and active-pill slides react immediately (`0ms` delay). Page swaps run an interruptible `110ms` exit fade/drift followed by a `320ms` upward settle with `45ms` bento stagger (total perceived swap `~430ms`), backed by a stale-while-revalidate renderer view cache so revisiting tabs never flashes blank loading states.
 
 | Interaction | Duration | Delay | Behavior |
 | --- | --- | --- | --- |
-| Hover / Focus / Press | `120ms` | `0ms` | Subtle `--card-elevated` wash |
-| Active nav pill switch | `260ms` | `0ms` | Smooth pill morph/slide across top bar |
-| Bento cards entrance | `380ms` | `50ms` stagger | Fade in + `8px` upward settle |
-| Chart bars / Donut / Progress fill | `420ms` | `60ms` | Smooth grow/sweep from baseline |
-| Budget `Jan–Dec` grid expand/collapse | `420ms` | `40ms` | Smooth height/opacity reveal |
-| Quick Entry (`^N`) modal | `280ms` | `0ms` | Backdrop fade; dialog settles `8px` up |
+| Hover float (Bento cards) | `200ms` | `0ms` | Lift `-2.5px`, `--shadow-float`, `--border-strong` brighten |
+| Hover float (Mini-cards / chips) | `200ms` | `0ms` | Lift `-1.5px`, `--shadow-mini` |
+| Button press / micro-motion | `120–180ms` | `0ms` | Subtle `-1px` / `scale(1.015)` hover, `scale(0.97)` press, lime glow on primary CTAs |
+| Header Quick Entry `+` CTA | `240ms` | `0ms` | Smooth horizontal expansion to `"New Entry"` pill while rotating `+` `90°` |
+| Active nav pill / rail / tab switch | `240ms` | `0ms` | Sliding GPU-composited pill indicator |
+| Page swap | `110ms` out / `320ms` in | `0ms` | Fade + drift out, then upward settle into the new view |
+| Bento cards entrance | `380ms` | `45ms` stagger | Fade in + `8px` upward settle |
+| Chart bars / Donut / Progress fill | `420ms` | `35–45ms` stagger | Smooth grow/sweep from baseline with synced hover highlighting |
+| Quick Entry (`^N`) modal & Select | `260ms` / `180ms` | `0ms` | Backdrop fade; dialog/popover settles smoothly into rest |
 
-**UX Guardrails:**
+**Hover Float & Micro-Motion Guardrails:**
 
-* Cap total perceived transition time at ~`450ms` so daily ledger entry never feels sluggish.
-* Never delay keyboard commits: pressing `Enter` in Quick Entry saves immediately; the toast or new row fade-in carries the smooth motion.
-* Honor `prefers-reduced-motion` automatically via the token override above.
+* **Keep editing targets steady:** Bento KPI, chart, utility, credit-card, general, and module cards float gently (`float={true}`), while multi-row editable tables and large multi-field forms stay vertically stationary (`float={false}`) so clicking cells or typing never shifts under the cursor.
+* **Directional cues:** Circular `↗` card buttons glide diagonally (`+1.5px, -1.5px`); `"Plan →"` / `"View all →"` / `"Manage →"` links nudge their arrow right; period/year stepper chevrons nudge horizontally; Budget `"Show Jan–Dec"` chevron rotates `90°`.
+* **Cap perceived transition time at ~`450ms`** so daily ledger entry never feels sluggish.
+* **Never delay keyboard commits:** Pressing `Enter` in Quick Entry saves immediately; the animated toast pill and row fade-in carry the smooth motion.
+* **Honor `prefers-reduced-motion`:** Tokens zero out durations and disable transforms/animations automatically.
 
 ---
 

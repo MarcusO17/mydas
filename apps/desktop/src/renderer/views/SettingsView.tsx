@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Moon, RefreshCw, Sun } from 'lucide-react';
+import { Download, Moon, RefreshCw, Sun } from 'lucide-react';
 import { addDecimal, subDecimal } from '@mydas/core';
 import { COMMON_CURRENCIES } from '@mydas/module-tracking';
 import type { AccountDefinition, AccountKind } from '@mydas/sdk';
@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
-import { mydas } from '../api';
+import { mydas, peekCachedView } from '../api';
 import { ModulesView, type EnabledModules } from './ModulesView';
 
 interface SettingsViewProps {
@@ -103,7 +103,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNotify,
   onDataChanged,
 }) => {
-  const [accounts, setAccounts] = useState<AccountDefinition[]>([]);
+  const [accounts, setAccounts] = useState<AccountDefinition[]>(
+    () => peekCachedView<AccountDefinition>('v_accounts')?.rows ?? [],
+  );
   const [editingAccountPath, setEditingAccountPath] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState<AccountKind>('credit_card');
@@ -176,6 +178,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const cleanLabel = label.trim();
     if (!cleanLabel) return;
     const accountPath = editingAccountPath ?? buildAccountPath(kind, cleanLabel);
+    if (
+      !editingAccountPath &&
+      accounts.some((a) => a.account.toLowerCase() === accountPath.toLowerCase())
+    ) {
+      onNotify(
+        'An account with this name and type already exists. Edit it instead or choose a different name.',
+      );
+      return;
+    }
     const trimmedOpening = openingBalance.trim();
     if (!editingAccountPath && trimmedOpening.length > 0 && !/^\d+(?:\.\d+)?$/.test(trimmedOpening)) {
       onNotify('Enter a valid non-negative decimal opening balance.');
@@ -265,7 +276,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <Tabs defaultValue="accounts" className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
+      <div
+        className="motion-stagger flex flex-wrap items-end justify-between gap-4 border-b pb-5"
+        style={{ '--stagger-index': 0 } as React.CSSProperties}
+      >
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
           <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
@@ -282,7 +296,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* -------------------- ACCOUNTS & CARDS -------------------- */}
       <TabsContent value="accounts" className="space-y-6 mt-0">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="p-4">
+          <Card
+            className="motion-stagger p-4"
+            style={{ '--stagger-index': 1 } as React.CSSProperties}
+          >
             <div className="text-xs font-medium text-muted-foreground">
               Liquid &amp; Asset Accounts
             </div>
@@ -293,7 +310,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {currency} across cash, bank &amp; savings
             </div>
           </Card>
-          <Card className="p-4">
+          <Card
+            className="motion-stagger p-4"
+            style={{ '--stagger-index': 2 } as React.CSSProperties}
+          >
             <div className="text-xs font-medium text-muted-foreground">Credit Card Debt</div>
             <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-outflow">
               {cardDebt}
@@ -302,7 +322,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {creditCards.length} {creditCards.length === 1 ? 'card' : 'cards'} · {currency}
             </div>
           </Card>
-          <Card className="p-4">
+          <Card
+            className="motion-stagger p-4"
+            style={{ '--stagger-index': 3 } as React.CSSProperties}
+          >
             <div className="text-xs font-medium text-muted-foreground">Net Account Balance</div>
             <div
               className={cn(
@@ -318,7 +341,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </Card>
         </div>
 
-        <Card>
+        <Card
+          float={false}
+          className="motion-stagger"
+          style={{ '--stagger-index': 4 } as React.CSSProperties}
+        >
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
             <div className="space-y-1">
               <CardTitle>
@@ -655,7 +682,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                           <div
                             className={cn(
-                              'h-full rounded-full transition-all',
+                              'progress-fill h-full rounded-full',
                               utilPct >= 75 ? 'bg-outflow' : 'bg-inflow',
                             )}
                             style={{ width: `${Math.max(utilPct, owedNum > 0 ? 2 : 0)}%` }}
@@ -699,7 +726,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="space-y-3">
           <h2 className="text-sm font-semibold">Bank, Savings, E-Wallet &amp; Cash Accounts</h2>
-          <Card className="overflow-hidden">
+          <Card float={false} className="overflow-hidden">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -828,7 +855,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* -------------------- GENERAL -------------------- */}
       <TabsContent value="general" className="space-y-3 mt-0">
-        <Card className="flex items-center justify-between gap-6 p-5">
+        <Card
+          className="motion-stagger flex items-center justify-between gap-6 p-5"
+          style={{ '--stagger-index': 0 } as React.CSSProperties}
+        >
           <div className="space-y-1">
             <h3 className="text-sm font-semibold">Appearance</h3>
             <p className="text-xs text-muted-foreground">
@@ -841,7 +871,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </Button>
         </Card>
 
-        <Card className="flex items-center justify-between gap-6 p-5">
+        <Card
+          className="motion-stagger flex items-center justify-between gap-6 p-5"
+          style={{ '--stagger-index': 1 } as React.CSSProperties}
+        >
           <div className="space-y-1">
             <h3 className="text-sm font-semibold">Default Reporting Currency</h3>
             <p className="text-xs text-muted-foreground">
@@ -868,7 +901,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </Select>
         </Card>
 
-        <Card className="flex items-center justify-between gap-6 p-5">
+        <Card
+          className="motion-stagger flex items-center justify-between gap-6 p-5"
+          style={{ '--stagger-index': 2 } as React.CSSProperties}
+        >
           <div className="space-y-1">
             <h3 className="text-sm font-semibold">Canonical Ledger &amp; Read Cache</h3>
             <p className="font-mono text-[11px] text-muted-foreground">
@@ -877,10 +913,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Disposable cache: data/index.sqlite
             </p>
           </div>
-          <Button onClick={onRebuildIndex} disabled={rebuilding}>
-            <RefreshCw className={cn('h-3.5 w-3.5', rebuilding && 'animate-spin')} />
-            {rebuilding ? 'Rebuilding…' : 'Rebuild Index'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={async () => {
+                const res = await window.mydasWindow?.exportBackup();
+                if (!res) return;
+                if (res.ok) {
+                  onNotify(`Backup exported to ${res.path}`);
+                } else if (!res.canceled) {
+                  onNotify(`Backup failed: ${res.error ?? 'Unknown error'}`);
+                }
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export Backup
+            </Button>
+            <Button onClick={onRebuildIndex} disabled={rebuilding}>
+              <RefreshCw className={cn('h-3.5 w-3.5', rebuilding && 'animate-spin')} />
+              {rebuilding ? 'Rebuilding…' : 'Rebuild Index'}
+            </Button>
+          </div>
         </Card>
       </TabsContent>
 

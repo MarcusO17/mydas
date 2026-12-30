@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { CategoryBreakdownRow, MonthlyCashflowRow } from '@mydas/sdk';
-import { formatCategoryLabel } from '@/lib/utils';
+import { cn, formatCategoryLabel } from '@/lib/utils';
 
 interface CashflowChartProps {
   rows: MonthlyCashflowRow[];
@@ -8,6 +8,8 @@ interface CashflowChartProps {
 }
 
 export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) => {
+  const [hoveredPeriod, setHoveredPeriod] = useState<string | null>(null);
+
   if (rows.length === 0) {
     return (
       <div className="py-12 text-center text-xs text-muted-foreground">
@@ -100,25 +102,51 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
         const cx = padLeft + i * groupW + groupW / 2;
         const incH = Math.max(4, (Math.abs(Number(r.income)) / maxVal) * plotH);
         const expH = Math.max(4, (Math.abs(Number(r.expenses)) / maxVal) * plotH);
+        const isHovered = hoveredPeriod === r.period;
+        const isDimmed = hoveredPeriod !== null && !isHovered;
+        const barStyle: React.CSSProperties = {
+          animationDelay: `${i * 35}ms`,
+          opacity: isDimmed ? 0.55 : 1,
+          filter: isHovered ? 'brightness(1.12)' : undefined,
+        };
         return (
-          <g key={r.period}>
+          <g
+            key={r.period}
+            className="cursor-pointer"
+            onMouseEnter={() => setHoveredPeriod(r.period)}
+            onMouseLeave={() => setHoveredPeriod(null)}
+          >
             <rect
+              x={padLeft + i * groupW}
+              y={padTop}
+              width={groupW}
+              height={plotH + padBottom}
+              fill="transparent"
+            />
+            <rect
+              className="chart-bar"
               x={cx - barW - 3}
               y={padTop + plotH - incH}
               width={barW}
               height={incH}
               fill="url(#cashFlowLime)"
               rx="8"
+              style={barStyle}
             >
               <title>{`${r.period} Income: ${r.income} ${currency}`}</title>
             </rect>
             <rect
+              className="chart-bar"
               x={cx + 3}
               y={padTop + plotH - expH}
               width={barW}
               height={expH}
               fill="url(#cashFlowOutflow)"
               rx="8"
+              style={{
+                ...barStyle,
+                animationDelay: `${i * 35 + 25}ms`,
+              }}
             >
               <title>{`${r.period} Expenses: ${r.expenses} ${currency}`}</title>
             </rect>
@@ -126,9 +154,11 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
               x={cx}
               y={height - 10}
               textAnchor="middle"
-              fill="var(--muted-foreground)"
+              fill={isHovered ? 'var(--foreground)' : 'var(--muted-foreground)'}
               fontSize="10.5"
+              fontWeight={isHovered ? 600 : 400}
               fontFamily="ui-monospace, monospace"
+              style={{ transition: 'fill 160ms ease' }}
             >
               {r.period.slice(2)}
             </text>
@@ -158,6 +188,8 @@ export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
   totalSpent,
   currency,
 }) => {
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+
   if (rows.length === 0) {
     return (
       <div className="py-12 text-center text-xs text-muted-foreground">
@@ -186,10 +218,12 @@ export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
     return seg;
   });
 
+  const activeSeg = hoveredIndex !== null ? segments[hoveredIndex] : null;
+
   return (
     <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
       <div className="relative h-40 w-40 shrink-0">
-        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90">
+        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90 overflow-visible">
           <circle
             cx="80"
             cy="80"
@@ -198,49 +232,78 @@ export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
             stroke="var(--card-elevated)"
             strokeWidth={strokeWidth}
           />
-          {segments.map((seg) => (
-            <circle
-              key={seg.row.category}
-              cx="80"
-              cy="80"
-              r={radius}
-              fill="none"
-              stroke={seg.color}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeDasharray={seg.dashArray}
-              strokeDashoffset={seg.dashOffset}
-            >
-              <title>{`${seg.row.category}: ${seg.row.amount} ${currency} (${seg.row.sharePercent}%)`}</title>
-            </circle>
-          ))}
+          {segments.map((seg, idx) => {
+            const isActive = hoveredIndex === idx;
+            const isDimmed = hoveredIndex !== null && !isActive;
+            return (
+              <circle
+                key={seg.row.category}
+                className="chart-donut-seg cursor-pointer"
+                cx="80"
+                cy="80"
+                r={radius}
+                fill="none"
+                stroke={seg.color}
+                strokeWidth={isActive ? strokeWidth + 3 : strokeWidth}
+                strokeLinecap="round"
+                strokeDasharray={seg.dashArray}
+                strokeDashoffset={seg.dashOffset}
+                opacity={isDimmed ? 0.42 : 1}
+                style={{ animationDelay: `${idx * 45}ms` }}
+                onMouseEnter={() => setHoveredIndex(idx)}
+                onMouseLeave={() => setHoveredIndex(null)}
+              >
+                <title>{`${formatCategoryLabel(seg.row.category)}: ${seg.row.amount} ${currency} (${seg.row.sharePercent}%)`}</title>
+              </circle>
+            );
+          })}
         </svg>
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-[10.5px] text-muted-foreground">Spent</span>
-          <span className="kpi-value text-base">{totalSpent}</span>
+        <div
+          key={activeSeg ? activeSeg.row.category : 'total'}
+          className="motion-value pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center"
+        >
+          <span className="max-w-[92px] truncate text-[10.5px] text-muted-foreground">
+            {activeSeg ? formatCategoryLabel(activeSeg.row.category) : 'Spent'}
+          </span>
+          <span className="kpi-value text-base">
+            {activeSeg ? activeSeg.row.amount : totalSpent}
+          </span>
         </div>
       </div>
 
       {/* Clean tabular legend: Dot | Category | Amount | % */}
-      <div className="w-full min-w-0 space-y-2.5">
-        {segments.map((seg) => (
-          <div
-            key={seg.row.category}
-            className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-2.5 text-xs"
-          >
-            <span
-              className="h-2.5 w-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: seg.color }}
-            />
-            <span className="truncate text-foreground">
-              {formatCategoryLabel(seg.row.category)}
-            </span>
-            <span className="ledger-amount text-right text-foreground">{seg.row.amount}</span>
-            <span className="w-11 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
-              {seg.row.sharePercent}%
-            </span>
-          </div>
-        ))}
+      <div className="w-full min-w-0 space-y-1">
+        {segments.map((seg, idx) => {
+          const isActive = hoveredIndex === idx;
+          const isDimmed = hoveredIndex !== null && !isActive;
+          return (
+            <div
+              key={seg.row.category}
+              onMouseEnter={() => setHoveredIndex(idx)}
+              onMouseLeave={() => setHoveredIndex(null)}
+              className={cn(
+                '-mx-2 grid cursor-pointer grid-cols-[auto_1fr_auto_auto] items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-all duration-[180ms] ease-[var(--ease-editorial)]',
+                isActive && 'translate-x-1 bg-card-elevated',
+                isDimmed && 'opacity-55',
+              )}
+            >
+              <span
+                className={cn(
+                  'h-2.5 w-2.5 shrink-0 rounded-full transition-transform duration-[180ms] ease-[var(--ease-editorial)]',
+                  isActive && 'scale-125',
+                )}
+                style={{ backgroundColor: seg.color }}
+              />
+              <span className="truncate text-foreground">
+                {formatCategoryLabel(seg.row.category)}
+              </span>
+              <span className="ledger-amount text-right text-foreground">{seg.row.amount}</span>
+              <span className="w-11 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+                {seg.row.sharePercent}%
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

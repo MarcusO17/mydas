@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { classifyExpenseGroup, inferMonthlyBaseline } from '@mydas/module-planning';
 import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
 import type { AnnualBudgetPlanResult, AnnualBudgetRow, BudgetGroupConfig } from '@mydas/sdk';
@@ -23,7 +23,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { cn, formatCategoryLabel } from '@/lib/utils';
-import { mydas } from '../api';
+import { mydas, peekCachedView } from '../api';
 
 const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const;
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
@@ -87,7 +87,13 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
   onDataChanged,
 }) => {
   const [planYear, setPlanYear] = useState(defaultYear);
-  const [plan, setPlan] = useState<AnnualBudgetPlanResult | null>(null);
+  const [plan, setPlan] = useState<AnnualBudgetPlanResult | null>(
+    () =>
+      peekCachedView<AnnualBudgetPlanResult>('v_annual_budget_plan', {
+        year: defaultYear,
+        currency,
+      })?.rows[0] ?? null,
+  );
   const [showMonths, setShowMonths] = useState(false);
 
   const groupConfig: BudgetGroupConfig = plan?.groupConfig ?? DEFAULT_GROUP_CONFIG;
@@ -474,7 +480,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
 
     return (
       <TableRow key={row.category}>
-        <TableCell className="sticky left-0 min-w-[220px] bg-card py-1.5 border-r" title={row.category}>
+        <TableCell
+          className="sticky left-0 min-w-[220px] bg-card py-1.5 border-r"
+          title={formatCategoryLabel(row.category)}
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="font-sans text-[13px] font-medium">
               {formatCategoryLabel(row.category)}
@@ -542,7 +551,7 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
                   <button
                     key={ex.m}
                     type="button"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-caution/25 bg-caution-subtle px-2 py-0.5 font-mono text-[11px] text-caution hover:opacity-90 cursor-pointer"
+                    className="float-mini inline-flex items-center gap-1.5 rounded-full border border-caution/25 bg-caution-subtle px-2 py-0.5 font-mono text-[11px] text-caution hover:opacity-90 active:scale-95 cursor-pointer"
                     onClick={() => {
                       setShowMonths(true);
                       setEditing({ category: row.category, month: ex.m });
@@ -687,7 +696,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
+      <div
+        className="motion-stagger flex flex-wrap items-end justify-between gap-4 border-b pb-5"
+        style={{ '--stagger-index': 0 } as React.CSSProperties}
+      >
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Budget</h1>
           <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
@@ -702,35 +714,36 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
               setEditing(null);
             }}
           >
-            {showMonths ? (
-              <>
-                <ChevronDown className="h-3.5 w-3.5" /> Hide Jan–Dec
-              </>
-            ) : (
-              <>
-                <ChevronRight className="h-3.5 w-3.5" /> Show Jan–Dec
-              </>
-            )}
+            <ChevronRight
+              className={cn(
+                'h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)]',
+                showMonths && 'rotate-90',
+              )}
+            />
+            {showMonths ? 'Hide Jan–Dec' : 'Show Jan–Dec'}
           </Button>
-          <div className="inline-flex items-center rounded-md border bg-card">
+          <div className="inline-flex items-center rounded-md border bg-card transition-colors duration-200 hover:border-border-strong">
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 rounded-none border-r"
+              className="group/chev h-8 w-8 rounded-none border-r"
               onClick={() => setPlanYear(String(Number(planYear) - 1))}
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:-translate-x-0.5" />
             </Button>
-            <span className="min-w-[60px] px-2 text-center font-mono text-xs tabular-nums">
+            <span
+              key={planYear}
+              className="motion-value min-w-[60px] px-2 text-center font-mono text-xs tabular-nums"
+            >
               {planYear}
             </span>
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 rounded-none border-l"
+              className="group/chev h-8 w-8 rounded-none border-l"
               onClick={() => setPlanYear(String(Number(planYear) + 1))}
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:translate-x-0.5" />
             </Button>
           </div>
           <Select value={currency} onValueChange={onChangeCurrency}>
@@ -758,7 +771,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
       </datalist>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 1 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Annual Income</div>
           <div className="mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums text-inflow">
             {formatCompact(plan?.yearTotals.income)}
@@ -767,7 +783,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
             {currency} planned in {planYear}
           </div>
         </Card>
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 2 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Planned Spend</div>
           <div className="mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums text-outflow">
             {formatCompact(plan?.yearTotals.expenses)}
@@ -776,7 +795,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
             {plan ? pctOfIncome(plan.yearTotals.expenses, plan.yearTotals.income) : '—'} of income
           </div>
         </Card>
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 3 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Planned Savings</div>
           <div className="mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums text-savings">
             {formatCompact(plan?.yearTotals.savings)}
@@ -785,7 +807,10 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
             {plan ? pctOfIncome(plan.yearTotals.savings, plan.yearTotals.income) : '—'} of income
           </div>
         </Card>
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 4 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Months Balanced</div>
           <div
             className={cn(
@@ -799,7 +824,11 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
         </Card>
       </div>
 
-      <Card className="overflow-hidden">
+      <Card
+        float={false}
+        className="motion-stagger overflow-hidden"
+        style={{ '--stagger-index': 5 } as React.CSSProperties}
+      >
         <Table className={showMonths ? 'min-w-[1100px]' : 'w-full'}>
           <TableHeader>
             <TableRow>
@@ -965,7 +994,7 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
                             type="button"
                             onClick={() => setShowMonths(true)}
                             className={cn(
-                              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] cursor-pointer',
+                              'float-mini inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] active:scale-95 cursor-pointer',
                               Number(om.val) < 0
                                 ? 'border-outflow/25 bg-outflow-subtle text-outflow'
                                 : 'border-inflow/25 bg-inflow-subtle text-inflow',

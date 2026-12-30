@@ -1,16 +1,17 @@
-import type { MydasIpcApi, QueryViewResult } from '@mydas/sdk';
+import type { MydasIpcApi, ViewName, ViewQueryParams, ViewQueryResult } from '@mydas/sdk';
 
-const viewCache = new Map<string, QueryViewResult<unknown>>();
+const viewCache = new Map<string, ViewQueryResult<unknown>>();
 
-function cacheKey(viewName: string, params?: Record<string, unknown>): string {
-  if (!params) return viewName;
-  const sorted = Object.keys(params)
+function cacheKey(view: ViewName, params?: ViewQueryParams): string {
+  if (!params) return view;
+  const record = params as Record<string, unknown>;
+  const sorted = Object.keys(record)
     .sort()
     .reduce<Record<string, unknown>>((acc, key) => {
-      if (params[key] !== undefined) acc[key] = params[key];
+      if (record[key] !== undefined) acc[key] = record[key];
       return acc;
     }, {});
-  return `${viewName}:${JSON.stringify(sorted)}`;
+  return `${view}:${JSON.stringify(sorted)}`;
 }
 
 /**
@@ -18,11 +19,11 @@ function cacheKey(viewName: string, params?: Record<string, unknown>): string {
  * render populated cards immediately instead of flashing empty/loading states.
  */
 export function peekCachedView<T>(
-  viewName: string,
-  params?: Record<string, unknown>,
-): QueryViewResult<T> | null {
-  const hit = viewCache.get(cacheKey(viewName, params));
-  return hit ? (hit as QueryViewResult<T>) : null;
+  view: ViewName,
+  params?: ViewQueryParams,
+): ViewQueryResult<T> | null {
+  const hit = viewCache.get(cacheKey(view, params));
+  return hit ? (hit as ViewQueryResult<T>) : null;
 }
 
 /**
@@ -40,12 +41,12 @@ export const mydas: MydasIpcApi = {
     }
     return res;
   },
-  async queryView<T>(viewName: string, params?: Record<string, unknown>) {
+  async queryView<T = unknown>(view: ViewName, params?: ViewQueryParams) {
     if (!window.mydas) {
-      return { viewName, rows: [], total: 0 } as QueryViewResult<T>;
+      return { view, rows: [] as T[], total: 0 };
     }
-    const res = await window.mydas.queryView<T>(viewName, params);
-    viewCache.set(cacheKey(viewName, params), res as QueryViewResult<unknown>);
+    const res = await window.mydas.queryView<T>(view, params);
+    viewCache.set(cacheKey(view, params), res as ViewQueryResult<unknown>);
     return res;
   },
   async rebuildIndex() {

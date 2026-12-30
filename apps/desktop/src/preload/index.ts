@@ -20,6 +20,10 @@ const windowControls = {
       ipcRenderer.removeListener('mydas:window:maximized', listener);
     };
   },
+  exportBackup: () =>
+    ipcRenderer.invoke('mydas:backup:export') as Promise<
+      { ok: true; path: string } | { ok: false; canceled?: boolean; error?: string }
+    >,
 };
 
 contextBridge.exposeInMainWorld('mydas', api);

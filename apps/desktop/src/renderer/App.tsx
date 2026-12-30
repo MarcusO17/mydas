@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Copy,
@@ -61,9 +61,24 @@ function currentPeriod(): string {
   return new Date().toISOString().slice(0, 7);
 }
 
+const PAGE_OUT_MS = 110;
+const PAGE_IN_SETTLE_MS = 340;
+const TOAST_VISIBLE_MS = 3000;
+const TOAST_EXIT_MS = 180;
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export const App: React.FC = () => {
   const [enabledModules, setEnabledModules] = useState<EnabledModules>(loadEnabledModules);
   const [tab, setTab] = useState<ActiveTab>('dashboard');
+  const [renderedTab, setRenderedTab] = useState<ActiveTab>('dashboard');
+  const [pagePhase, setPagePhase] = useState<'idle' | 'exiting' | 'entering'>('entering');
   const [period, setPeriod] = useState(currentPeriod());
   const [currency, setCurrency] = useState(loadDefaultCurrency);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadTheme);
@@ -71,7 +86,80 @@ export const App: React.FC = () => {
   const [refreshToken, setRefreshToken] = useState(0);
   const [rebuilding, setRebuilding] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; closing: boolean } | null>(null);
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const swapTimerRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
+  const toastHideTimerRef = useRef<number | null>(null);
+  const toastClearTimerRef = useRef<number | null>(null);
+
+  const topNavRef = useRef<HTMLElement | null>(null);
+  const topNavItemRefs = useRef<Partial<Record<ActiveTab, HTMLButtonElement | null>>>({});
+  const [topPill, setTopPill] = useState<{ x: number; w: number; ready: boolean }>({
+    x: 0,
+    w: 0,
+    ready: false,
+  });
+  const topPillMountedRef = useRef(false);
+
+  const railNavRef = useRef<HTMLDivElement | null>(null);
+  const railNavItemRefs = useRef<Partial<Record<ActiveTab, HTMLButtonElement | null>>>({});
+  const [railPill, setRailPill] = useState<{ y: number; h: number; ready: boolean }>({
+    y: 0,
+    h: 0,
+    ready: false,
+  });
+  const railPillMountedRef = useRef(false);
+
+  const navigateTab = useCallback(
+    (nextTab: ActiveTab) => {
+      if (nextTab === tab) return;
+      setTab(nextTab);
+
+      if (swapTimerRef.current !== null) {
+        window.clearTimeout(swapTimerRef.current);
+        swapTimerRef.current = null;
+      }
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+
+      if (prefersReducedMotion()) {
+        setRenderedTab(nextTab);
+        if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+        setPagePhase('idle');
+        return;
+      }
+
+      setPagePhase('exiting');
+      swapTimerRef.current = window.setTimeout(() => {
+        swapTimerRef.current = null;
+        setRenderedTab(nextTab);
+        if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+        setPagePhase('entering');
+        settleTimerRef.current = window.setTimeout(() => {
+          settleTimerRef.current = null;
+          setPagePhase('idle');
+        }, PAGE_IN_SETTLE_MS);
+      }, PAGE_OUT_MS);
+    },
+    [tab],
+  );
+
+  useEffect(() => {
+    const initialSettle = window.setTimeout(() => {
+      setPagePhase((p) => (p === 'entering' ? 'idle' : p));
+    }, PAGE_IN_SETTLE_MS);
+    return () => {
+      window.clearTimeout(initialSettle);
+      if (swapTimerRef.current !== null) window.clearTimeout(swapTimerRef.current);
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+      if (toastHideTimerRef.current !== null) window.clearTimeout(toastHideTimerRef.current);
+      if (toastClearTimerRef.current !== null) window.clearTimeout(toastClearTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const win = window.mydasWindow;
@@ -81,10 +169,15 @@ export const App: React.FC = () => {
   }, []);
 
   const notify = useCallback((message: string) => {
-    setToast(message);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === message ? null : prev));
-    }, 3200);
+    if (toastHideTimerRef.current !== null) window.clearTimeout(toastHideTimerRef.current);
+    if (toastClearTimerRef.current !== null) window.clearTimeout(toastClearTimerRef.current);
+    setToast({ message, closing: false });
+    toastHideTimerRef.current = window.setTimeout(() => {
+      setToast((prev) => (prev && prev.message === message ? { ...prev, closing: true } : prev));
+      toastClearTimerRef.current = window.setTimeout(() => {
+        setToast((prev) => (prev && prev.message === message ? null : prev));
+      }, TOAST_EXIT_MS);
+    }, TOAST_VISIBLE_MS);
   }, []);
 
   const bumpRefresh = useCallback(() => {
@@ -129,9 +222,9 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (tab === 'dashboard' && !enabledModules.dashboard) setTab('tracking');
-    if (tab === 'budgeting' && !enabledModules.budget) setTab('tracking');
-  }, [tab, enabledModules]);
+    if (tab === 'dashboard' && !enabledModules.dashboard) navigateTab('tracking');
+    if (tab === 'budgeting' && !enabledModules.budget) navigateTab('tracking');
+  }, [tab, enabledModules, navigateTab]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -187,35 +280,81 @@ export const App: React.FC = () => {
   ];
 
   const visibleNav = navItems.filter((item) => item.show);
+  const visibleNavKey = visibleNav.map((i) => i.id).join(',');
+
+  useLayoutEffect(() => {
+    const measureTop = () => {
+      const btn = topNavItemRefs.current[tab];
+      if (!btn) return;
+      const animate = topPillMountedRef.current;
+      topPillMountedRef.current = true;
+      setTopPill({ x: btn.offsetLeft, w: btn.offsetWidth, ready: animate });
+    };
+    const measureRail = () => {
+      const btn = railNavItemRefs.current[tab];
+      if (!btn) return;
+      const animate = railPillMountedRef.current;
+      railPillMountedRef.current = true;
+      setRailPill({ y: btn.offsetTop, h: btn.offsetHeight, ready: animate });
+    };
+
+    measureTop();
+    measureRail();
+
+    const observer = new ResizeObserver(() => {
+      measureTop();
+      measureRail();
+    });
+    if (topNavRef.current) observer.observe(topNavRef.current);
+    if (railNavRef.current) observer.observe(railNavRef.current);
+    return () => observer.disconnect();
+  }, [tab, visibleNavKey]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       {/* Top Floating Pill Navigation Bar (custom draggable title bar) */}
-      <header className="app-drag flex shrink-0 items-center justify-between gap-4 px-5 pt-3.5 pb-3 select-none">
-        <div className="flex items-center gap-2.5 min-w-[140px]">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground text-sm font-bold">
+      <header className="app-drag grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 pt-3.5 pb-3 select-none">
+        <div className="flex items-center gap-2.5 justify-self-start">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground text-sm font-bold transition-transform duration-200 ease-[var(--ease-editorial)] hover:scale-105">
             m
           </div>
           <span className="text-base font-semibold tracking-tight">mydas</span>
         </div>
 
-        {/* Centered floating pill bar */}
+        {/* Centered floating pill bar with sliding active indicator */}
         <nav
+          ref={topNavRef}
           aria-label="Primary"
-          className="app-no-drag inline-flex items-center gap-1 rounded-full border border-border bg-card p-1"
+          className="app-no-drag relative inline-flex items-center gap-1 justify-self-center rounded-full border border-border bg-card p-1"
         >
+          {topPill.w > 0 && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-accent shadow-[var(--shadow-accent-glow)]"
+              style={{
+                width: `${topPill.w}px`,
+                transform: `translate3d(${topPill.x}px, 0, 0)`,
+                transition: topPill.ready
+                  ? 'transform var(--duration-state) var(--ease-editorial), width var(--duration-state) var(--ease-editorial)'
+                  : 'none',
+              }}
+            />
+          )}
           {visibleNav.map((item) => {
             const active = tab === item.id;
             return (
               <button
                 key={item.id}
+                ref={(el) => {
+                  topNavItemRefs.current[item.id] = el;
+                }}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => navigateTab(item.id)}
                 className={cn(
-                  'rounded-full px-4 py-1.5 text-[13px] font-medium transition-all cursor-pointer',
+                  'relative z-10 rounded-full px-4 py-1.5 text-[13px] font-medium transition-[color,transform] duration-200 ease-[var(--ease-editorial)] active:scale-[0.96] cursor-pointer',
                   active
-                    ? 'bg-accent text-accent-foreground'
-                    : 'text-muted-foreground hover:bg-card-elevated hover:text-foreground',
+                    ? 'text-accent-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {item.label}
@@ -225,17 +364,23 @@ export const App: React.FC = () => {
         </nav>
 
         {/* Right circular utility & custom window controls */}
-        <div className="app-no-drag flex items-center justify-end gap-1.5">
+        <div className="app-no-drag flex items-center justify-end gap-1.5 justify-self-end">
           <button
             type="button"
             onClick={handleToggleTheme}
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground cursor-pointer"
+            className="group flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-all duration-200 ease-[var(--ease-editorial)] hover:-translate-y-0.5 hover:scale-105 hover:border-border-strong hover:bg-card-elevated hover:text-foreground active:translate-y-0 active:scale-95 cursor-pointer"
           >
             {theme === 'dark' ? (
-              <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <Sun
+                className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover:rotate-12"
+                strokeWidth={1.75}
+              />
             ) : (
-              <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <Moon
+                className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover:-rotate-12"
+                strokeWidth={1.75}
+              />
             )}
           </button>
           <button
@@ -243,17 +388,31 @@ export const App: React.FC = () => {
             onClick={handleRebuildIndex}
             disabled={rebuilding}
             title="Rebuild SQLite index from data/ledger.jsonl"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground disabled:opacity-50 cursor-pointer"
+            className="group flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-all duration-200 ease-[var(--ease-editorial)] hover:-translate-y-0.5 hover:scale-105 hover:border-border-strong hover:bg-card-elevated hover:text-foreground active:translate-y-0 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className={cn('h-3.5 w-3.5', rebuilding && 'animate-spin')} strokeWidth={1.75} />
+            <RefreshCw
+              className={cn(
+                'h-3.5 w-3.5 transition-transform duration-300 ease-[var(--ease-editorial)]',
+                rebuilding ? 'animate-spin' : 'group-hover:rotate-45',
+              )}
+              strokeWidth={1.75}
+            />
           </button>
           <button
             type="button"
             onClick={() => setQuickEntryOpen(true)}
             title="Quick Entry (Ctrl+N)"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground transition-opacity hover:opacity-90 cursor-pointer"
+            className="group inline-flex h-8 items-center rounded-full bg-accent px-2.5 text-accent-foreground transition-all duration-[240ms] ease-[var(--ease-editorial)] hover:-translate-y-0.5 hover:px-3.5 hover:shadow-[var(--shadow-accent-glow)] active:translate-y-0 active:scale-95 cursor-pointer"
           >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+            <Plus
+              className="h-3.5 w-3.5 shrink-0 transition-transform duration-[240ms] ease-[var(--ease-editorial)] group-hover:rotate-90"
+              strokeWidth={2.2}
+            />
+            <span className="grid grid-cols-[0fr] overflow-hidden transition-[grid-template-columns,margin] duration-[240ms] ease-[var(--ease-editorial)] group-hover:ml-1.5 group-hover:grid-cols-[1fr]">
+              <span className="min-w-0 whitespace-nowrap text-[12px] font-semibold">
+                New Entry
+              </span>
+            </span>
           </button>
 
           <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
@@ -263,7 +422,7 @@ export const App: React.FC = () => {
             onClick={() => void window.mydasWindow?.minimize()}
             title="Minimize"
             aria-label="Minimize window"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:bg-card-elevated hover:text-foreground active:scale-90 cursor-pointer"
           >
             <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
@@ -272,7 +431,7 @@ export const App: React.FC = () => {
             onClick={() => void window.mydasWindow?.toggleMaximize().then(setIsMaximized)}
             title={isMaximized ? 'Restore' : 'Maximize'}
             aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:bg-card-elevated hover:text-foreground active:scale-90 cursor-pointer"
           >
             {isMaximized ? (
               <Copy className="h-3 w-3" strokeWidth={1.75} />
@@ -285,7 +444,7 @@ export const App: React.FC = () => {
             onClick={() => void window.mydasWindow?.close()}
             title="Close"
             aria-label="Close window"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:bg-destructive hover:text-destructive-foreground active:scale-90 cursor-pointer"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
@@ -295,21 +454,39 @@ export const App: React.FC = () => {
       {/* Body: Slim Left Floating Icon Rail + Scrollable Bento Canvas */}
       <div className="flex min-h-0 flex-1 gap-4 px-5 pb-5">
         <aside className="flex w-14 shrink-0 flex-col items-center justify-between py-1">
-          <div className="flex flex-col items-center gap-1.5 rounded-full border border-border bg-card p-1.5">
+          <div
+            ref={railNavRef}
+            className="relative flex flex-col items-center gap-1.5 rounded-full border border-border bg-card p-1.5"
+          >
+            {railPill.h > 0 && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1.5 h-10 w-10 rounded-full bg-accent shadow-[var(--shadow-accent-glow)]"
+                style={{
+                  transform: `translate3d(0, ${railPill.y}px, 0)`,
+                  transition: railPill.ready
+                    ? 'transform var(--duration-state) var(--ease-editorial)'
+                    : 'none',
+                }}
+              />
+            )}
             {visibleNav.map((item) => {
               const active = tab === item.id;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    railNavItemRefs.current[item.id] = el;
+                  }}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => navigateTab(item.id)}
                   title={item.label}
                   aria-label={item.label}
                   className={cn(
-                    'flex h-10 w-10 items-center justify-center rounded-full transition-colors cursor-pointer',
+                    'relative z-10 flex h-10 w-10 items-center justify-center rounded-full transition-[color,transform] duration-200 ease-[var(--ease-editorial)] active:scale-95 cursor-pointer',
                     active
-                      ? 'bg-accent text-accent-foreground'
-                      : 'text-muted-foreground hover:bg-card-elevated hover:text-foreground',
+                      ? 'text-accent-foreground'
+                      : 'text-muted-foreground hover:scale-105 hover:text-foreground',
                   )}
                 >
                   {item.icon}
@@ -322,15 +499,18 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => setQuickEntryOpen(true)}
             title="Record Entry (Ctrl+N)"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors hover:bg-accent hover:text-accent-foreground hover:border-accent cursor-pointer"
+            className="group flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-foreground transition-all duration-[220ms] ease-[var(--ease-editorial)] hover:-translate-y-0.5 hover:scale-105 hover:border-accent hover:bg-accent hover:text-accent-foreground hover:shadow-[var(--shadow-accent-glow)] active:translate-y-0 active:scale-95 cursor-pointer"
           >
-            <Plus className="h-4 w-4" strokeWidth={2} />
+            <Plus
+              className="h-4 w-4 transition-transform duration-[220ms] ease-[var(--ease-editorial)] group-hover:rotate-90"
+              strokeWidth={2}
+            />
           </button>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-y-auto pr-1">
-          <div className="mx-auto max-w-7xl">
-            {tab === 'dashboard' && enabledModules.dashboard && (
+        <main ref={mainScrollRef} className="min-w-0 flex-1 overflow-y-auto pt-1 pr-1 pb-2">
+          <div key={renderedTab} data-phase={pagePhase} className="page-stage mx-auto max-w-7xl">
+            {renderedTab === 'dashboard' && enabledModules.dashboard && (
               <DashboardView
                 period={period}
                 onChangePeriod={setPeriod}
@@ -338,10 +518,10 @@ export const App: React.FC = () => {
                 onChangeCurrency={handleChangeCurrency}
                 refreshToken={refreshToken}
                 onOpenQuickEntry={() => setQuickEntryOpen(true)}
-                onNavigate={(target) => setTab(target)}
+                onNavigate={navigateTab}
               />
             )}
-            {tab === 'tracking' && (
+            {renderedTab === 'tracking' && (
               <TrackingView
                 refreshToken={refreshToken}
                 onOpenQuickEntry={() => setQuickEntryOpen(true)}
@@ -349,7 +529,7 @@ export const App: React.FC = () => {
                 onDataChanged={bumpRefresh}
               />
             )}
-            {tab === 'budgeting' && enabledModules.budget && (
+            {renderedTab === 'budgeting' && enabledModules.budget && (
               <BudgetingView
                 defaultYear={period.slice(0, 4)}
                 currency={currency}
@@ -359,7 +539,7 @@ export const App: React.FC = () => {
                 onDataChanged={bumpRefresh}
               />
             )}
-            {tab === 'settings' && (
+            {renderedTab === 'settings' && (
               <SettingsView
                 currency={currency}
                 onChangeCurrency={handleChangeCurrency}
@@ -391,9 +571,10 @@ export const App: React.FC = () => {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-6 z-50 rounded-full border border-border bg-card-elevated px-4 py-2 font-mono text-xs text-foreground shadow-lg"
+          data-closing={toast.closing ? 'true' : 'false'}
+          className="mydas-toast fixed bottom-5 right-6 z-50 rounded-full border border-border-strong bg-card-elevated px-4 py-2 font-mono text-xs text-foreground shadow-lg"
         >
-          {toast}
+          {toast.message}
         </div>
       )}
     </div>

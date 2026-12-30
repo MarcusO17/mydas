@@ -1,6 +1,6 @@
 {
   "name": "mydas",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Local-first personal financial ledger",
   "packageManager": "pnpm@10.0.0",

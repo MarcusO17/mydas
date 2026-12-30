@@ -7,4 +7,5 @@ release/
 data/*.sqlite
 data/*.sqlite-wal
 data/*.sqlite-shm
+data/ledger.jsonl
 data/ledger.jsonl.tmp*

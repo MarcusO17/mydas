@@ -19,10 +19,10 @@ export class JsonlLedgerLog {
   ensureExists(): void {
     const dir = path.dirname(this.filePath);
     if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
     if (!fs.existsSync(this.filePath)) {
-      fs.writeFileSync(this.filePath, '', { encoding: 'utf8' });
+      fs.writeFileSync(this.filePath, '', { encoding: 'utf8', mode: 0o600 });
     }
   }
 
@@ -31,7 +31,7 @@ export class JsonlLedgerLog {
    * Uses O_APPEND + fsync so a crash mid-write cannot corrupt prior lines.
    */
   append(event: LedgerEvent): void {
-    const validation = validateEvent(event);
+    const validation = validateEvent(event, { requireBalanced: true });
     if (!validation.ok) {
       const details = validation.issues.map((i) => `${i.field}: ${i.message}`).join('; ');
       throw new Error(`Cannot append invalid event: ${details}`);
@@ -56,7 +56,7 @@ export class JsonlLedgerLog {
   appendMany(events: LedgerEvent[]): void {
     if (events.length === 0) return;
     for (const event of events) {
-      const validation = validateEvent(event);
+      const validation = validateEvent(event, { requireBalanced: true });
       if (!validation.ok) {
         const details = validation.issues.map((i) => `${i.field}: ${i.message}`).join('; ');
         throw new Error(`Cannot append invalid event: ${details}`);

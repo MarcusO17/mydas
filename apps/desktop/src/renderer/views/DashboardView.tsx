@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn, formatCategoryLabel } from '@/lib/utils';
-import { mydas } from '../api';
+import { mydas, peekCachedView } from '../api';
 import { CashflowChart, SpendingDonutChart } from '../components/Charts';
 
 interface DashboardViewProps {
@@ -65,18 +65,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   refreshToken,
   onNavigate,
 }) => {
-  const [kpi, setKpi] = useState<DashboardKpis | null>(null);
-  const [cashflow, setCashflow] = useState<MonthlyCashflowRow[]>([]);
-  const [categories, setCategories] = useState<CategoryBreakdownRow[]>([]);
-  const [budgets, setBudgets] = useState<BudgetVsActualRow[]>([]);
-  const [recentEntries, setRecentEntries] = useState<LedgerEntryRow[]>([]);
-  const [accounts, setAccounts] = useState<AccountDefinition[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [kpi, setKpi] = useState<DashboardKpis | null>(
+    () => peekCachedView<DashboardKpis>('v_dashboard_kpis', { period, currency })?.rows[0] ?? null,
+  );
+  const [cashflow, setCashflow] = useState<MonthlyCashflowRow[]>(
+    () => peekCachedView<MonthlyCashflowRow>('v_monthly_cashflow', { currency })?.rows ?? [],
+  );
+  const [categories, setCategories] = useState<CategoryBreakdownRow[]>(
+    () =>
+      peekCachedView<CategoryBreakdownRow>('v_category_breakdown', { period, currency })?.rows ??
+      [],
+  );
+  const [budgets, setBudgets] = useState<BudgetVsActualRow[]>(
+    () =>
+      peekCachedView<BudgetVsActualRow>('v_budget_vs_actual', { period, currency })?.rows.filter(
+        (r) => r.section === 'expenses',
+      ).slice(0, 5) ?? [],
+  );
+  const [recentEntries, setRecentEntries] = useState<LedgerEntryRow[]>(
+    () =>
+      peekCachedView<LedgerEntryRow>('v_ledger_entries', { limit: 5, offset: 0 })?.rows ?? [],
+  );
+  const [accounts, setAccounts] = useState<AccountDefinition[]>(
+    () => peekCachedView<AccountDefinition>('v_accounts')?.rows.slice(0, 4) ?? [],
+  );
+  const [showColdLoader, setShowColdLoader] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const loaderTimer = window.setTimeout(() => {
+      if (active) setShowColdLoader(true);
+    }, 160);
     const load = async () => {
-      setLoading(true);
       const [kpiRes, cfRes, catRes, bRes, recentRes, accRes] = await Promise.all([
         mydas.queryView<DashboardKpis>('v_dashboard_kpis', { period, currency }),
         mydas.queryView<MonthlyCashflowRow>('v_monthly_cashflow', { currency }),
@@ -86,17 +106,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         mydas.queryView<AccountDefinition>('v_accounts'),
       ]);
       if (!active) return;
+      window.clearTimeout(loaderTimer);
       setKpi(kpiRes.rows[0] ?? null);
       setCashflow(cfRes.rows);
       setCategories(catRes.rows);
       setBudgets(bRes.rows.filter((r) => r.section === 'expenses').slice(0, 5));
       setRecentEntries(recentRes.rows);
       setAccounts(accRes.rows.slice(0, 4));
-      setLoading(false);
+      setShowColdLoader(false);
     };
     void load();
     return () => {
       active = false;
+      window.clearTimeout(loaderTimer);
     };
   }, [period, currency, refreshToken]);
 
@@ -148,7 +170,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Header Row */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-1">
+      <div
+        className="motion-stagger flex flex-wrap items-end justify-between gap-4 pb-1"
+        style={{ '--stagger-index': 0 } as React.CSSProperties}
+      >
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -157,25 +182,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5">
+          <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5 transition-colors duration-200 hover:border-border-strong">
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 rounded-full"
+              className="group/chev h-7 w-7 rounded-full"
               onClick={() => onChangePeriod(shiftPeriod(period, -1))}
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:-translate-x-0.5" />
             </Button>
-            <span className="min-w-[82px] px-2 text-center font-mono text-xs tabular-nums">
+            <span
+              key={period}
+              className="motion-value min-w-[82px] px-2 text-center font-mono text-xs tabular-nums"
+            >
               {period}
             </span>
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 rounded-full"
+              className="group/chev h-7 w-7 rounded-full"
               onClick={() => onChangePeriod(shiftPeriod(period, 1))}
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:translate-x-0.5" />
             </Button>
           </div>
 
@@ -194,14 +222,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {loading && !kpi ? (
+      {!kpi && showColdLoader ? (
         <div className="py-20 text-center text-xs text-muted-foreground">Loading ledger views…</div>
       ) : (
         <>
           {/* Row 1: 4 Equal KPI Bento Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {kpiCards.map((card) => (
-              <Card key={card.label} className="p-5">
+            {kpiCards.map((card, idx) => (
+              <Card
+                key={card.label}
+                className="motion-stagger p-5"
+                style={{ '--stagger-index': idx + 1 } as React.CSSProperties}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-medium text-muted-foreground">
                     {card.label}
@@ -210,12 +242,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     type="button"
                     onClick={() => onNavigate(card.target)}
                     aria-label={`Open ${card.label}`}
-                    className="flex h-7 w-7 items-center justify-center rounded-full bg-card-elevated text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                    className="group/arrow flex h-7 w-7 items-center justify-center rounded-full border border-transparent bg-card-elevated text-muted-foreground transition-all duration-200 ease-[var(--ease-editorial)] hover:scale-110 hover:bg-accent hover:text-accent-foreground group-hover/card:border-border-strong active:scale-95 cursor-pointer"
                   >
-                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <ArrowUpRight
+                      className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/card:translate-x-[1px] group-hover/card:-translate-y-[1px] group-hover/arrow:translate-x-[1.5px] group-hover/arrow:-translate-y-[1.5px]"
+                      strokeWidth={1.75}
+                    />
                   </button>
                 </div>
-                <div className={cn('kpi-value mt-3 text-[28px] leading-8', card.tone)}>
+                <div
+                  key={`${period}-${currency}-${card.value}`}
+                  className={cn('motion-value kpi-value mt-3 text-[28px] leading-8', card.tone)}
+                >
                   {card.value}
                 </div>
                 <div className="mt-2 text-xs text-muted-foreground">{card.meta}</div>
@@ -225,7 +263,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Row 2: Asymmetric 7 / 5 Split — Cash Flow Gradient + Spending Donut */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <Card className="p-5 lg:col-span-7">
+            <Card
+              className="motion-stagger p-5 lg:col-span-7"
+              style={{ '--stagger-index': 5 } as React.CSSProperties}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-[15px] font-medium tracking-tight">Cash Flow</h2>
@@ -240,7 +281,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <CashflowChart rows={cashflow} currency={currency} />
             </Card>
 
-            <Card className="p-5 lg:col-span-5">
+            <Card
+              className="motion-stagger p-5 lg:col-span-5"
+              style={{ '--stagger-index': 6 } as React.CSSProperties}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-[15px] font-medium tracking-tight">Total Spending</h2>
@@ -249,9 +293,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('budgeting')}
-                  className="flex h-7 w-7 items-center justify-center rounded-full bg-card-elevated text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                  className="group/arrow flex h-7 w-7 items-center justify-center rounded-full border border-transparent bg-card-elevated text-muted-foreground transition-all duration-200 ease-[var(--ease-editorial)] hover:scale-110 hover:bg-accent hover:text-accent-foreground group-hover/card:border-border-strong active:scale-95 cursor-pointer"
                 >
-                  <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <ArrowUpRight
+                    className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/card:translate-x-[1px] group-hover/card:-translate-y-[1px] group-hover/arrow:translate-x-[1.5px] group-hover/arrow:-translate-y-[1.5px]"
+                    strokeWidth={1.75}
+                  />
                 </button>
               </div>
               <SpendingDonutChart
@@ -265,15 +312,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* Row 3: 3-Column Utility Strip */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {/* Budget Progress */}
-            <Card className="p-5">
+            <Card
+              className="motion-stagger p-5"
+              style={{ '--stagger-index': 7 } as React.CSSProperties}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[15px] font-medium tracking-tight">Budget Progress</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('budgeting')}
-                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                  className="group/link inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
                 >
-                  Plan →
+                  <span>Plan</span>
+                  <span className="transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/link:translate-x-1">
+                    →
+                  </span>
                 </button>
               </div>
               {budgets.length === 0 ? (
@@ -282,7 +335,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-3.5">
-                  {budgets.map((b) => {
+                  {budgets.map((b, idx) => {
                     const pct = b.percentUsed !== null ? Math.min(100, Number(b.percentUsed)) : 0;
                     return (
                       <div key={b.category}>
@@ -297,10 +350,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="h-2.5 w-full overflow-hidden rounded-full bg-card-elevated">
                           <div
                             className={cn(
-                              'h-full rounded-full transition-all',
+                              'progress-fill h-full rounded-full',
                               b.isOverBudget ? 'bg-outflow' : 'bg-accent',
                             )}
-                            style={{ width: `${Math.max(pct, Number(b.actual) > 0 ? 4 : 0)}%` }}
+                            style={{
+                              width: `${Math.max(pct, Number(b.actual) > 0 ? 4 : 0)}%`,
+                              animationDelay: `${idx * 45}ms`,
+                            }}
                           />
                         </div>
                       </div>
@@ -311,15 +367,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </Card>
 
             {/* Recent Ledger */}
-            <Card className="p-5">
+            <Card
+              className="motion-stagger p-5"
+              style={{ '--stagger-index': 8 } as React.CSSProperties}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[15px] font-medium tracking-tight">Recent Ledger</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('tracking')}
-                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                  className="group/link inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
                 >
-                  View all →
+                  <span>View all</span>
+                  <span className="transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/link:translate-x-1">
+                    →
+                  </span>
                 </button>
               </div>
               {recentEntries.length === 0 ? (
@@ -327,7 +389,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   No transactions yet.
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-1.5">
                   {recentEntries.map((entry) => {
                     const isInc = entry.entryType === 'Income';
                     const isExp = entry.entryType === 'Expenses';
@@ -335,12 +397,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     return (
                       <div
                         key={entry.eventId}
-                        className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1 hover:bg-card-elevated transition-colors"
+                        className="group/row flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-all duration-[180ms] ease-[var(--ease-editorial)] hover:translate-x-1 hover:bg-card-elevated"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <div
                             className={cn(
-                              'flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
+                              'flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform duration-[180ms] ease-[var(--ease-editorial)] group-hover/row:scale-105',
                               isInc
                                 ? 'bg-inflow-subtle text-inflow'
                                 : isExp
@@ -381,15 +443,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </Card>
 
             {/* Accounts 2x2 Mini-Cards */}
-            <Card className="p-5">
+            <Card
+              className="motion-stagger p-5"
+              style={{ '--stagger-index': 9 } as React.CSSProperties}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[15px] font-medium tracking-tight">Accounts</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('settings')}
-                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                  className="group/link inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
                 >
-                  Manage →
+                  <span>Manage</span>
+                  <span className="transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/link:translate-x-1">
+                    →
+                  </span>
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -399,7 +467,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   return (
                     <div
                       key={acc.account}
-                      className="flex flex-col justify-between rounded-md bg-card-elevated p-3.5"
+                      className="float-mini flex flex-col justify-between rounded-md border border-transparent bg-card-elevated p-3.5 hover:border-border-strong"
                     >
                       <div className="flex items-center justify-between text-muted-foreground">
                         {accountIcon(acc.kind)}

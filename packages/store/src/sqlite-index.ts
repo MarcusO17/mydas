@@ -118,7 +118,7 @@ SELECT
 FROM postings p
 JOIN events e ON e.id = p.event_id
 WHERE e.is_voided = 0
-  AND e.type = 'transaction'
+  AND e.type IN ('transaction', 'correction')
   AND lower(p.account) LIKE 'expenses:%'
   AND NOT EXISTS (
     SELECT 1 FROM budget_targets bt
@@ -140,7 +140,7 @@ SELECT
 FROM postings p
 JOIN events e ON e.id = p.event_id
 WHERE e.is_voided = 0
-  AND e.type = 'transaction'
+  AND e.type IN ('transaction', 'correction')
   AND (lower(p.account) LIKE 'income:%' OR lower(p.account) LIKE 'expenses:%')
 ORDER BY p.period ASC, p.effective_date ASC;
 
@@ -155,7 +155,7 @@ SELECT
 FROM postings p
 JOIN events e ON e.id = p.event_id
 WHERE e.is_voided = 0
-  AND e.type = 'transaction'
+  AND e.type IN ('transaction', 'correction')
   AND lower(p.account) LIKE 'expenses:%'
 ORDER BY p.period DESC, p.category_prefix ASC;
 
@@ -170,7 +170,7 @@ SELECT
 FROM postings p
 JOIN events e ON e.id = p.event_id
 WHERE e.is_voided = 0
-  AND e.type = 'transaction'
+  AND e.type IN ('transaction', 'correction')
   AND lower(p.account) LIKE 'expenses:%'
 ORDER BY p.effective_date ASC, p.event_id ASC;
 `;
@@ -447,6 +447,8 @@ export class SqliteIndex {
   }
 
   close(): void {
-    this.db.close();
+    if (this.db.open) {
+      this.db.close();
+    }
   }
 }

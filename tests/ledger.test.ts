@@ -492,4 +492,107 @@ describe('accounts, dual dates, and annual budget plan', () => {
 
     store.close();
   });
+
+  it('rejects imbalanced multi-posting transactions at the JSONL store boundary', () => {
+    const dataDir = createTempDir();
+    const store = new MydasStore({ dataDir });
+
+    expect(() =>
+      store.append({
+        effectiveDate: '2026-12-01',
+        type: 'transaction',
+        payee: 'Bad Split',
+        postings: [
+          { account: 'expenses:food', amount: '20.00', currency: 'MYR' },
+          { account: 'assets:checking', amount: '-19.50', currency: 'MYR' },
+        ],
+      }),
+    ).toThrow(/imbalanced/i);
+
+    expect(store.readAllEvents()).toHaveLength(0);
+    store.close();
+  });
+
+  it('detects SQLite cache drift on startup and rebuilds automatically from ledger.jsonl', () => {
+    const dataDir = createTempDir();
+    const store = new MydasStore({ dataDir });
+    const sdk = new MydasSdk(store);
+
+    sdk.write({
+      kind: 'record_transaction',
+      effectiveDate: '2026-12-01',
+      payee: 'First',
+      postings: [
+        { account: 'expenses:food', amount: '10.00', currency: 'MYR' },
+        { account: 'assets:checking', amount: '-10.00', currency: 'MYR' },
+      ],
+    });
+    store.close();
+
+    // Simulate crash or backup restore: append directly to ledger.jsonl without updating index.sqlite
+    const extraEvent = {
+      id: generateUlid(),
+      effectiveDate: '2026-12-02',
+      type: 'transaction',
+      payee: 'Recovered',
+      postings: [
+        { account: 'expenses:food', amount: '15.00', currency: 'MYR' },
+        { account: 'assets:checking', amount: '-15.00', currency: 'MYR' },
+      ],
+    };
+    fs.appendFileSync(path.join(dataDir, 'ledger.jsonl'), JSON.stringify(extraEvent) + '\n', 'utf8');
+
+    const reopened = new MydasStore({ dataDir });
+    const reopenedSdk = new MydasSdk(reopened);
+    const cf = reopenedSdk.queryView<any>('v_monthly_cashflow', { currency: 'MYR' }).rows;
+    expect(cf).toHaveLength(1);
+    expect(cf[0].expenses).toBe('25.00');
+    reopened.close();
+  });
+
+  it('includes correction replacement postings across cashflow, unbudgeted, breakdown, and trend views', () => {
+    const dataDir = createTempDir();
+    const store = new MydasStore({ dataDir });
+    const sdk = new MydasSdk(store);
+
+    const original = sdk.write({
+      kind: 'record_transaction',
+      effectiveDate: '2026-12-05',
+      payee: 'Cafe',
+      postings: [
+        { account: 'expenses:dining', amount: '50.00', currency: 'MYR' },
+        { account: 'assets:checking', amount: '-50.00', currency: 'MYR' },
+      ],
+    });
+
+    sdk.write({
+      kind: 'correct_event',
+      targetEventId: original.id,
+      effectiveDate: '2026-12-05',
+      payee: 'Cafe',
+      reason: 'Fixed tip amount',
+      postings: [
+        { account: 'expenses:dining', amount: '40.00', currency: 'MYR' },
+        { account: 'assets:checking', amount: '-40.00', currency: 'MYR' },
+      ],
+    });
+
+    const cf = sdk.queryView<any>('v_monthly_cashflow', { currency: 'MYR' }).rows;
+    expect(cf).toHaveLength(1);
+    expect(cf[0].expenses).toBe('40.00');
+
+    const unb = sdk.queryView<any>('v_unbudgeted_spend', { period: '2026-12', currency: 'MYR' }).rows;
+    expect(unb).toHaveLength(1);
+    expect(unb[0].actual).toBe('40.00');
+
+    const breakdown = sdk.queryView<any>('v_category_breakdown', { period: '2026-12', currency: 'MYR' }).rows;
+    expect(breakdown).toHaveLength(1);
+    expect(breakdown[0].amount).toBe('40.00');
+
+    const trend = sdk.queryView<any>('v_spending_trend', { period: '2026-12', currency: 'MYR' }).rows;
+    expect(trend).toHaveLength(1);
+    expect(trend[0].dailySpend).toBe('40.00');
+
+    store.close();
+  });
 });

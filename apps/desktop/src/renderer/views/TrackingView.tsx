@@ -4,6 +4,13 @@ import type { LedgerEntryRow } from '@mydas/sdk';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -14,7 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { mydas } from '../api';
+import { mydas, peekCachedView } from '../api';
 
 interface TrackingViewProps {
   refreshToken: number;
@@ -46,16 +53,34 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   onNotify,
   onDataChanged,
 }) => {
-  const [rows, setRows] = useState<LedgerEntryRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [lastRecordDate, setLastRecordDate] = useState<string>('—');
-  const [operatingBalance, setOperatingBalance] = useState<string>('0.00');
-  const [balanceCurrency, setBalanceCurrency] = useState<string>('MYR');
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
   const [includeVoided, setIncludeVoided] = useState(false);
   const [page, setPage] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [voidingEntry, setVoidingEntry] = useState<LedgerEntryRow | null>(null);
+
+  const initialPageCache = peekCachedView<LedgerEntryRow>('v_ledger_entries', {
+    includeVoided: false,
+    limit: PAGE_SIZE,
+    offset: 0,
+  });
+  const initialLatestCache = peekCachedView<LedgerEntryRow>('v_ledger_entries', {
+    includeVoided: false,
+    limit: 1,
+    offset: 0,
+  });
+  const [rows, setRows] = useState<LedgerEntryRow[]>(() => initialPageCache?.rows ?? []);
+  const [total, setTotal] = useState<number>(() => initialPageCache?.total ?? 0);
+  const [lastRecordDate, setLastRecordDate] = useState<string>(
+    () => initialLatestCache?.rows[0]?.date || initialLatestCache?.rows[0]?.effectiveDate || '—',
+  );
+  const [operatingBalance, setOperatingBalance] = useState<string>(
+    () => initialLatestCache?.rows[0]?.runningBalance ?? '0.00',
+  );
+  const [balanceCurrency, setBalanceCurrency] = useState<string>(
+    () => initialLatestCache?.rows[0]?.primaryCurrency ?? 'MYR',
+  );
+  const [loading, setLoading] = useState<boolean>(() => !initialPageCache);
 
   useEffect(() => {
     let active = true;
@@ -103,6 +128,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       reason: `Voided ${entry.payee || entry.categoryLabel}`,
     });
     if (res.ok) {
+      setVoidingEntry(null);
       onNotify(`Appended void for ${entry.eventId.slice(0, 10)}…`);
       onDataChanged();
     } else {
@@ -120,20 +146,27 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
+      <div
+        className="motion-stagger flex flex-wrap items-end justify-between gap-4 border-b pb-5"
+        style={{ '--stagger-index': 0 } as React.CSSProperties}
+      >
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Ledger</h1>
           <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
             Actual transactions log · Append-only ledger
           </p>
         </div>
-        <Button onClick={onOpenQuickEntry}>
-          <Plus className="h-3.5 w-3.5" /> New Entry
+        <Button className="group" onClick={onOpenQuickEntry}>
+          <Plus className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover:rotate-90" />
+          New Entry
         </Button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 1 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Last Record</div>
           <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums">
             {lastRecordDate}
@@ -142,14 +175,20 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
             most recent posted entry
           </div>
         </Card>
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 2 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Tracked Records</div>
           <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums">{total}</div>
           <div className="mt-1 font-mono text-[11px] text-muted-foreground">
             {includeVoided ? 'including voided' : 'active entries'}
           </div>
         </Card>
-        <Card className="p-4">
+        <Card
+          className="motion-stagger p-4"
+          style={{ '--stagger-index': 3 } as React.CSSProperties}
+        >
           <div className="text-xs font-medium text-muted-foreground">Operating Balance</div>
           <div className={cn('mt-1.5 font-mono text-xl font-semibold tabular-nums', balTone)}>
             {operatingBalance}
@@ -160,7 +199,10 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         </Card>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div
+        className="motion-stagger flex flex-wrap items-center gap-2.5"
+        style={{ '--stagger-index': 4 } as React.CSSProperties}
+      >
         <Input
           className="w-72"
           placeholder="Search details, category, account, tag, date…"
@@ -192,7 +234,11 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         </label>
       </div>
 
-      <Card className="overflow-hidden">
+      <Card
+        float={false}
+        className="motion-stagger overflow-hidden"
+        style={{ '--stagger-index': 5 } as React.CSSProperties}
+      >
         {loading && rows.length === 0 ? (
           <div className="py-12 text-center text-xs text-muted-foreground">Reading ledger…</div>
         ) : rows.length === 0 ? (
@@ -245,13 +291,8 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                       <TableCell>
                         <Badge variant={badgeVariant(entry.entryType)}>{entry.entryType}</Badge>
                       </TableCell>
-                      <TableCell
-                        className="font-mono"
-                        title={entry.postings
-                          .map((p) => `${p.account} ${p.amount} ${p.currency}`)
-                          .join('\n')}
-                      >
-                        {entry.categoryLabel || entry.primaryAccount}
+                      <TableCell className="font-mono" title={entry.categoryLabel}>
+                        {entry.categoryLabel}
                         {entry.postings.length > 2 && (
                           <div className="text-[10px] text-muted-foreground">
                             split · {entry.postings.length} postings
@@ -276,7 +317,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                       </TableCell>
                       <TableCell
                         className="whitespace-nowrap text-muted-foreground"
-                        title={entry.paymentAccount}
+                        title={entry.paymentAccountLabel}
                       >
                         {entry.paymentAccountLabel || '—'}
                       </TableCell>
@@ -306,7 +347,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                             variant="ghost"
                             size="sm"
                             className="opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 text-outflow hover:bg-outflow-subtle hover:text-outflow"
-                            onClick={() => handleVoid(entry)}
+                            onClick={() => setVoidingEntry(entry)}
                           >
                             Void
                           </Button>
@@ -344,6 +385,40 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
           </>
         )}
       </Card>
+
+      <Dialog open={Boolean(voidingEntry)} onOpenChange={(o) => !o && setVoidingEntry(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Void Transaction</DialogTitle>
+          </DialogHeader>
+          {voidingEntry && (
+            <div className="space-y-4">
+              <p className="text-xs text-muted-foreground">
+                This appends a correction event that excludes{' '}
+                <span className="font-medium text-foreground">
+                  {voidingEntry.payee || voidingEntry.categoryLabel}
+                </span>{' '}
+                ({Math.abs(Number(voidingEntry.primaryAmount)).toFixed(2)}{' '}
+                {voidingEntry.primaryCurrency} on {voidingEntry.effectiveDate}) from all balances
+                and reports. The original record remains in the audit log.
+              </p>
+              <DialogFooter>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={() => setVoidingEntry(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={() => void handleVoid(voidingEntry)}
+                  >
+                    Void Entry
+                  </Button>
+                </div>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

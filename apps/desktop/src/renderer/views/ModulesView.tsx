@@ -43,10 +43,14 @@ const MODULE_SPECS: ModuleSpec[] = [
 export const ModulesView: React.FC<ModulesViewProps> = ({ enabled, onToggle }) => {
   return (
     <div className="space-y-3">
-      {MODULE_SPECS.map((mod) => {
+      {MODULE_SPECS.map((mod, idx) => {
         const isOn = enabled[mod.key];
         return (
-          <Card key={mod.key} className="flex items-center justify-between gap-6 p-5">
+          <Card
+            key={mod.key}
+            className="motion-stagger flex items-center justify-between gap-6 p-5"
+            style={{ '--stagger-index': idx } as React.CSSProperties}
+          >
             <div className="flex-1 space-y-1.5">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-semibold">{mod.name}</h3>

@@ -36,16 +36,18 @@ export class MydasStore {
     this.log.ensureExists();
     this.index = new SqliteIndex(this.indexPath);
 
-    // If SQLite cache is empty while ledger.jsonl has events (e.g. cache was deleted), rebuild automatically.
-    const row = this.index
-      .getDatabase()
+    // Detect missing cache or drift between ledger.jsonl and index.sqlite on startup.
+    const events = this.log.readAll();
+    const db = this.index.getDatabase();
+    const row = db
       .prepare('SELECT COUNT(*) as count FROM events')
       .get() as { count: number };
-    if (row.count === 0) {
-      const events = this.log.readAll();
-      if (events.length > 0) {
-        this.index.rebuild(events);
-      }
+    const latestRow = db
+      .prepare('SELECT id FROM events ORDER BY id DESC LIMIT 1')
+      .get() as { id: string } | undefined;
+    const expectedLatestId = events.length > 0 ? events[events.length - 1].id : undefined;
+    if (row.count !== events.length || latestRow?.id !== expectedLatestId) {
+      this.index.rebuild(events);
     }
   }
 

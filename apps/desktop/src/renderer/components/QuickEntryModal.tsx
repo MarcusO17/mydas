@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import type { Posting } from '@mydas/core';
+import { findCurrencyImbalances, isValidDecimalString, type Posting } from '@mydas/core';
 import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
 import type { AccountDefinition } from '@mydas/sdk';
 import { Button } from '@/components/ui/button';
@@ -66,15 +66,27 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   useEffect(() => {
     if (!open) return;
     let active = true;
+    const today = todayIso();
     setError(null);
+    setDate(today);
+    setEffectiveDate(today);
+    setEffectiveTouched(false);
+    setSplitMode(false);
     setCurrency(defaultCurrency);
+    setPostings([
+      { account: 'expenses:food', amount: '', currency: defaultCurrency },
+      { account: 'assets:checking', amount: '', currency: defaultCurrency },
+    ]);
     const load = async () => {
       const res = await mydas.queryView<AccountDefinition>('v_accounts');
       if (!active || res.rows.length === 0) return;
       setAccounts(res.rows);
       setOffsetAccount(res.rows[0].account);
+      setCurrency(res.rows[0].currency);
       setPostings((prev) =>
-        prev.map((p, i) => (i === 1 ? { ...p, account: res.rows[0].account } : p)),
+        prev.map((p, i) =>
+          i === 1 ? { ...p, account: res.rows[0].account, currency: res.rows[0].currency } : p,
+        ),
       );
     };
     void load();
@@ -113,6 +125,20 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       if (finalPostings.length === 0) {
         setError('Add at least one posting with an account and exact amount.');
         return;
+      }
+      if (
+        finalPostings.length >= 2 &&
+        finalPostings.every((p) => isValidDecimalString(p.amount))
+      ) {
+        const imbalances = findCurrencyImbalances(finalPostings);
+        if (imbalances.length > 0) {
+          setError(
+            `Split postings must balance to 0.00 per currency (${imbalances
+              .map((i) => `${i.currency}: ${i.residual}`)
+              .join(', ')}).`,
+          );
+          return;
+        }
       }
     } else {
       const cleanAmt = amount.trim();
@@ -316,7 +342,14 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 <label className="text-xs font-medium text-muted-foreground">
                   Account / Payment Method
                 </label>
-                <Select value={offsetAccount} onValueChange={setOffsetAccount}>
+                <Select
+                  value={offsetAccount}
+                  onValueChange={(val) => {
+                    setOffsetAccount(val);
+                    const matched = accounts.find((a) => a.account === val);
+                    if (matched) setCurrency(matched.currency);
+                  }}
+                >
                   <SelectTrigger>
                     <SelectValue placeholder="Select account" />
                   </SelectTrigger>
@@ -426,6 +459,28 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                   </Button>
                 </div>
               ))}
+              {(() => {
+                const validSplit = postings.filter(
+                  (p) => p.account.trim().length > 0 && isValidDecimalString(p.amount.trim()),
+                );
+                const splitImbalances =
+                  validSplit.length >= 2
+                    ? findCurrencyImbalances(
+                        validSplit.map((p) => ({
+                          account: p.account.trim(),
+                          amount: p.amount.trim(),
+                          currency: p.currency.trim().toUpperCase(),
+                        })),
+                      )
+                    : [];
+                if (splitImbalances.length === 0) return null;
+                return (
+                  <div className="rounded-md border border-caution/30 bg-caution-subtle px-3 py-1.5 font-mono text-[11px] text-caution">
+                    Out of balance:{' '}
+                    {splitImbalances.map((i) => `${i.currency} ${i.residual}`).join(' · ')}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
