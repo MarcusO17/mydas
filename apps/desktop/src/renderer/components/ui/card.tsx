@@ -10,7 +10,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
     <div
       ref={ref}
       className={cn(
-        'group/card rounded-[20px] border border-border bg-card text-card-foreground',
+        'group/card rounded-[var(--radius)] border border-border bg-card text-card-foreground',
         float && 'float-card',
         className,
       )}

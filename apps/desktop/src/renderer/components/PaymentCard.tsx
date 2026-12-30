@@ -47,7 +47,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         alt={brand.name}
         draggable={false}
         className={cn(
-          'shrink-0 bg-white/95 object-contain p-[2px] ring-1 ring-white/15',
+          'shrink-0 bg-white/95 object-contain p-[2px] ring-1 ring-black/10 dark:ring-white/15',
           SIZE_CLASSES[size],
           className,
         )}
@@ -120,7 +120,7 @@ export const PaymentCardVisual: React.FC<PaymentCardVisualProps> = ({
     return (
       <div
         className={cn(
-          'relative flex aspect-[2.05/1] w-full flex-col justify-between overflow-hidden rounded-[12px] border border-inflow/35 p-3.5 text-foreground shadow-lg select-none',
+          'relative flex aspect-[2.05/1] w-full flex-col justify-between overflow-hidden rounded-[12px] border border-[#6FA88B]/40 p-3.5 text-white shadow-lg select-none',
           className,
         )}
         style={{
@@ -128,13 +128,13 @@ export const PaymentCardVisual: React.FC<PaymentCardVisualProps> = ({
             'linear-gradient(135deg, rgba(83,128,10,0.22) 0%, rgba(24,28,22,0.95) 55%, rgba(16,22,15,0.98) 100%)',
         }}
       >
-        <div className="pointer-events-none absolute inset-2 rounded-[8px] border border-dashed border-inflow/35" />
+        <div className="pointer-events-none absolute inset-2 rounded-[8px] border border-dashed border-[#6FA88B]/35" />
         <div className="relative flex items-center justify-between px-1.5 pt-0.5">
-          <span className="font-mono text-[10px] font-semibold tracking-widest text-inflow">
+          <span className="font-mono text-[10px] font-semibold tracking-widest text-[#8BC9A8]">
             {currency}
           </span>
-          <Banknote className="h-4 w-4 text-inflow/80" strokeWidth={1.6} />
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-inflow/80">
+          <Banknote className="h-4 w-4 text-[#8BC9A8]/85" strokeWidth={1.6} />
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#8BC9A8]/85">
             CASH
           </span>
         </div>
@@ -147,10 +147,10 @@ export const PaymentCardVisual: React.FC<PaymentCardVisualProps> = ({
           </div>
         </div>
         <div className="relative flex items-center justify-between px-1.5 pb-0.5">
-          <span className="font-mono text-[9px] uppercase tracking-wider text-white/40">
+          <span className="font-mono text-[9px] uppercase tracking-wider text-white/45">
             Physical Notes
           </span>
-          <span className="font-mono text-[10px] font-semibold tracking-widest text-inflow/75">
+          <span className="font-mono text-[10px] font-semibold tracking-widest text-[#8BC9A8]/80">
             {currency}
           </span>
         </div>
@@ -334,26 +334,65 @@ export const PaymentCardVisual: React.FC<PaymentCardVisualProps> = ({
     );
   }
 
-  // 5. CREDIT CARD — Oblong physical card silhouette with EMV chip & network mark
+  // 5. CREDIT CARD — Oblong physical card silhouette with EMV chip, network mark & flashlight tilt
   const brand = resolvePaymentBrand(institution, label);
   const network = resolveCardNetwork(label, institution);
   const limitNum = creditLimit ? Number(creditLimit) : 0;
   const owedNum = Number.isFinite(numBal) ? Math.abs(numBal) : 0;
   const utilPct = limitNum > 0 ? Math.min(100, (owedNum / limitNum) * 100) : 0;
 
+  const [glow, setGlow] = useState<{ x: number; y: number; rx: number; ry: number; active: boolean }>({
+    x: 50,
+    y: 50,
+    rx: 0,
+    ry: 0,
+    active: false,
+  });
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * 100;
+    const py = ((e.clientY - rect.top) / rect.height) * 100;
+    const ry = ((px - 50) / 50) * 6;   // max ±6deg horizontal tilt
+    const rx = -((py - 50) / 50) * 6;  // max ±6deg vertical tilt
+    setGlow({ x: px, y: py, rx, ry, active: true });
+  };
+
+  const handleMouseLeave = () => {
+    setGlow((prev) => ({ ...prev, rx: 0, ry: 0, active: false }));
+  };
+
   return (
     <div
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
       className={cn(
-        'relative flex aspect-[1.586/1] w-full flex-col justify-between overflow-hidden rounded-[18px] border border-white/12 p-4 text-white shadow-xl select-none',
+        'relative flex aspect-[1.586/1] w-full flex-col justify-between overflow-hidden rounded-[16px] border border-white/14 p-4 text-white shadow-xl select-none',
         className,
       )}
-      style={{ background: brand?.gradient ?? DEFAULT_CARD_GRADIENT }}
+      style={{
+        background: brand?.gradient ?? DEFAULT_CARD_GRADIENT,
+        transform: `perspective(850px) rotateX(${glow.rx.toFixed(2)}deg) rotateY(${glow.ry.toFixed(2)}deg)`,
+        transition: glow.active
+          ? 'transform 90ms ease-out'
+          : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
+        willChange: 'transform',
+      }}
     >
+      {/* Subtle ambient highlight */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 85% 15%, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0) 52%)',
+            'radial-gradient(circle at 85% 15%, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0) 52%)',
+        }}
+      />
+      {/* Cursor-tracking flashlight sheen */}
+      <div
+        className="pointer-events-none absolute inset-0 transition-opacity duration-200"
+        style={{
+          opacity: glow.active ? 1 : 0,
+          background: `radial-gradient(220px circle at ${glow.x}% ${glow.y}%, rgba(255,255,255,0.16), transparent 65%)`,
         }}
       />
 
@@ -417,7 +456,7 @@ export const PaymentCardVisual: React.FC<PaymentCardVisualProps> = ({
               <div
                 className={cn(
                   'h-full rounded-full transition-all',
-                  utilPct >= 75 ? 'bg-outflow' : 'bg-[#C3F550]',
+                  utilPct >= 75 ? 'bg-[#E57373]' : 'bg-[#B985D9]',
                 )}
                 style={{ width: `${Math.max(utilPct, owedNum > 0 ? 4 : 0)}%` }}
               />
@@ -497,7 +536,7 @@ export const CreditCardFan: React.FC<CreditCardFanProps> = ({ cards, onAdjust, o
                       : '0.00',
                   )}
                   creditLimit={card.creditLimit}
-                  className={cn(isActive && 'ring-1 ring-accent/50 shadow-2xl')}
+                  className={cn(isActive ? 'border-white/18 shadow-2xl' : 'border-white/10 shadow-md')}
                 />
               </button>
             );

@@ -5,9 +5,14 @@ import { cn, formatCategoryLabel } from '@/lib/utils';
 interface CashflowChartProps {
   rows: MonthlyCashflowRow[];
   currency: string;
+  maxBars?: number;
 }
 
-export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) => {
+export const CashflowChart: React.FC<CashflowChartProps> = ({
+  rows,
+  currency,
+  maxBars = 12,
+}) => {
   const [hoveredPeriod, setHoveredPeriod] = useState<string | null>(null);
 
   if (rows.length === 0) {
@@ -18,7 +23,7 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
     );
   }
 
-  const recent = rows.slice(-6);
+  const recent = rows.slice(-maxBars);
   const maxVal = Math.max(
     1,
     ...recent.flatMap((r) => [Math.abs(Number(r.income)), Math.abs(Number(r.expenses))]),
@@ -40,7 +45,8 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="block h-auto w-full"
+      className="block h-auto max-h-[220px] xl:max-h-[245px] w-full"
+      preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label="Cash Flow Gradient Bar Chart"
     >
@@ -183,6 +189,50 @@ interface SpendingDonutProps {
   currency: string;
 }
 
+function polarToCartesian(cx: number, cy: number, r: number, angleRad: number) {
+  return {
+    x: cx + r * Math.cos(angleRad),
+    y: cy + r * Math.sin(angleRad),
+  };
+}
+
+function describeDonutSlice(
+  cx: number,
+  cy: number,
+  rOuter: number,
+  rInner: number,
+  startAngle: number,
+  endAngle: number,
+): string {
+  const sweep = endAngle - startAngle;
+  if (sweep >= Math.PI * 2 - 0.001) {
+    // Full ring (single category = 100%)
+    return [
+      `M ${cx} ${cy - rOuter}`,
+      `A ${rOuter} ${rOuter} 0 1 1 ${cx} ${cy + rOuter}`,
+      `A ${rOuter} ${rOuter} 0 1 1 ${cx} ${cy - rOuter}`,
+      `M ${cx} ${cy - rInner}`,
+      `A ${rInner} ${rInner} 0 1 0 ${cx} ${cy + rInner}`,
+      `A ${rInner} ${rInner} 0 1 0 ${cx} ${cy - rInner}`,
+      'Z',
+    ].join(' ');
+  }
+
+  const p1 = polarToCartesian(cx, cy, rOuter, startAngle);
+  const p2 = polarToCartesian(cx, cy, rOuter, endAngle);
+  const p3 = polarToCartesian(cx, cy, rInner, endAngle);
+  const p4 = polarToCartesian(cx, cy, rInner, startAngle);
+  const largeArc = sweep > Math.PI ? 1 : 0;
+
+  return [
+    `M ${p1.x.toFixed(3)} ${p1.y.toFixed(3)}`,
+    `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${p2.x.toFixed(3)} ${p2.y.toFixed(3)}`,
+    `L ${p3.x.toFixed(3)} ${p3.y.toFixed(3)}`,
+    `A ${rInner} ${rInner} 0 ${largeArc} 0 ${p4.x.toFixed(3)} ${p4.y.toFixed(3)}`,
+    'Z',
+  ].join(' ');
+}
+
 export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
   rows,
   totalSpent,
@@ -200,22 +250,31 @@ export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
 
   const top = rows.slice(0, 5);
   const sum = top.reduce((acc, r) => acc + Math.max(0, Number(r.amount)), 0) || 1;
-  const radius = 58;
-  const strokeWidth = 16;
-  const circumference = 2 * Math.PI * radius;
+  const cx = 80;
+  const cy = 80;
+  const rOuter = 66;
+  const rInner = 50;
+  const padAngle = top.length > 1 ? 0.035 : 0;
+  const detachDistance = 5;
 
-  let offset = 0;
+  let currentAngle = -Math.PI / 2;
   const segments = top.map((r, i) => {
     const frac = Math.max(0, Number(r.amount)) / sum;
-    const len = frac * circumference;
-    const seg = {
+    const rawSweep = frac * Math.PI * 2;
+    const gap = Math.min(padAngle, rawSweep * 0.35);
+    const startAngle = currentAngle + gap / 2;
+    const endAngle = currentAngle + rawSweep - gap / 2;
+    const midAngle = currentAngle + rawSweep / 2;
+    currentAngle += rawSweep;
+
+    return {
       row: r,
       color: DONUT_COLORS[i % DONUT_COLORS.length],
-      dashArray: `${Math.max(len - 3, 1)} ${circumference}`,
-      dashOffset: -offset,
+      path: describeDonutSlice(cx, cy, rOuter, rInner, startAngle, endAngle),
+      hitPath: describeDonutSlice(cx, cy, rOuter + 6, rInner - 4, startAngle - gap / 2, endAngle + gap / 2),
+      dx: Math.cos(midAngle) * detachDistance,
+      dy: Math.sin(midAngle) * detachDistance,
     };
-    offset += len;
-    return seg;
   });
 
   const activeSeg = hoveredIndex !== null ? segments[hoveredIndex] : null;
@@ -223,38 +282,35 @@ export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
   return (
     <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
       <div className="relative h-40 w-40 shrink-0">
-        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90 overflow-visible">
-          <circle
-            cx="80"
-            cy="80"
-            r={radius}
-            fill="none"
-            stroke="var(--card-elevated)"
-            strokeWidth={strokeWidth}
-          />
+        <svg viewBox="0 0 160 160" className="h-full w-full overflow-visible">
           {segments.map((seg, idx) => {
             const isActive = hoveredIndex === idx;
             const isDimmed = hoveredIndex !== null && !isActive;
+            const segStyle: React.CSSProperties = {
+              transform: isActive
+                ? `translate3d(${seg.dx.toFixed(2)}px, ${seg.dy.toFixed(2)}px, 0)`
+                : 'translate3d(0px, 0px, 0)',
+            };
             return (
-              <circle
+              <g
                 key={seg.row.category}
-                className="chart-donut-seg cursor-pointer"
-                cx="80"
-                cy="80"
-                r={radius}
-                fill="none"
-                stroke={seg.color}
-                strokeWidth={isActive ? strokeWidth + 3 : strokeWidth}
-                strokeLinecap="round"
-                strokeDasharray={seg.dashArray}
-                strokeDashoffset={seg.dashOffset}
-                opacity={isDimmed ? 0.42 : 1}
-                style={{ animationDelay: `${idx * 45}ms` }}
+                className="chart-donut-enter cursor-pointer"
+                style={{ animationDelay: `${idx * 40}ms` }}
                 onMouseEnter={() => setHoveredIndex(idx)}
                 onMouseLeave={() => setHoveredIndex(null)}
               >
-                <title>{`${formatCategoryLabel(seg.row.category)}: ${seg.row.amount} ${currency} (${seg.row.sharePercent}%)`}</title>
-              </circle>
+                <path d={seg.hitPath} fill="transparent" fillRule="evenodd">
+                  <title>{`${formatCategoryLabel(seg.row.category)}: ${seg.row.amount} ${currency} (${seg.row.sharePercent}%)`}</title>
+                </path>
+                <path
+                  className="chart-donut-seg pointer-events-none"
+                  d={seg.path}
+                  fill={seg.color}
+                  fillRule="evenodd"
+                  opacity={isDimmed ? 0.35 : 1}
+                  style={segStyle}
+                />
+              </g>
             );
           })}
         </svg>
@@ -290,7 +346,7 @@ export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
               <span
                 className={cn(
                   'h-2.5 w-2.5 shrink-0 rounded-full transition-transform duration-[180ms] ease-[var(--ease-editorial)]',
-                  isActive && 'scale-125',
+                  isActive && 'scale-115',
                 )}
                 style={{ backgroundColor: seg.color }}
               />

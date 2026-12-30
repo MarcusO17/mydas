@@ -1,55 +1,56 @@
 @import "tailwindcss";
 
 :root {
-  /* Light Mode (Clean Matte Porcelain + Deep Lime Accent) */
-  --background: #F2F3F0;
-  --card: #FFFFFF;
-  --card-foreground: #141614;
-  --card-elevated: #F7F8F5;
-  --popover: #FFFFFF;
-  --popover-foreground: #141614;
-  --muted: #EAECE6;
-  --muted-foreground: #686E65;
-  --secondary: #EAECE6;
-  --secondary-foreground: #141614;
-  --border: #E0E3DC;
-  --border-strong: #C9CEC3;
-  --subtotal: #E2E5DD;
-  --input: #E0E3DC;
-  --ring: #7DA81F;
+  /* Light Mode: Cream Canvas, Charcoal Ink & Violet Accent */
+  --background: #F4F1EA;         /* Lighter warm cream canvas */
+  --card: #FAF8F4;               /* Crisp vellum surface */
+  --card-foreground: #121212;
+  --card-elevated: #ECE7DC;      /* Subtle warm hover wash / raised controls */
+  --popover: #FAF8F4;
+  --popover-foreground: #121212;
+  --muted: #ECE7DC;
+  --muted-foreground: #625C52;
+  --secondary: #ECE7DC;
+  --secondary-foreground: #121212;
+  --border: #DCD5C7;
+  --border-strong: #C4BBA8;
+  --subtotal: #E6E0D4;
+  --input: #DCD5C7;
+  --ring: #6D3D8C;
 
-  --foreground: #141614;
+  --foreground: #121212;         /* Deep charcoal ink */
 
-  --primary: #C3F550;
-  --primary-foreground: #111310;
-  --accent: #C3F550;
-  --accent-foreground: #111310;
-  --accent-subtle: #EDF7D4;
+  --primary: #121212;
+  --primary-foreground: #F4F1EA;
+  --accent: #6D3D8C;             /* Rich muted violet */
+  --accent-foreground: #FAF8F4;
+  --accent-subtle: #6D3D8C16;
 
-  /* Semantic Financial Accents */
-  --inflow: #53800A;             /* Deep lime-green for light bg contrast */
-  --inflow-subtle: #E9F5D0;
-  --outflow: #C93A4A;
-  --outflow-subtle: #FCEBEE;
-  --savings: #2874A6;
-  --savings-subtle: #E8F2F8;
-  --caution: #B87B0E;
-  --caution-subtle: #FBF2E1;
-  --destructive: #D93848;
-  --destructive-foreground: #FFFFFF;
+  /* Semantic Financial Accents (tuned for legibility on Cream) */
+  --inflow: #255E42;
+  --inflow-subtle: #255E4218;
+  --outflow: #9B3636;
+  --outflow-subtle: #9B363618;
+  --savings: #6D3D8C;            /* Violet doubles naturally for Savings / Wealth */
+  --savings-subtle: #6D3D8C1A;
+  --caution: #946214;
+  --caution-subtle: #9462141A;
+  --destructive: #A62C2B;
+  --destructive-foreground: #F2EDE2;
 
-  /* Rounded Bento Geometry */
-  --radius: 1.25rem;             /* 20px — signature bento card radius */
-  --radius-control: 0.75rem;     /* 12px — inputs, inner mini-cards */
-  --radius-pill: 9999px;         /* Top nav pills, icon rail, chips */
+  /* Clean Desktop Geometry */
+  --radius: 0.5rem;              /* 8px — cards and panels */
+  --radius-control: 0.375rem;    /* 6px — inputs, buttons, inner tiles */
+  --radius-pill: 9999px;         /* Status badges and compact chips */
 
-  /* Typography — Clean Neo-Fintech */
-  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Commit Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  /* Typography — Onest + Maple Mono (with bundled local fallbacks) */
+  --font-sans: "Onest", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Maple Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Deliberate, Smooth Weighted Motion */
   --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --duration-press: 120ms;
   --duration-hover: 200ms;
   --duration-state: 240ms;
@@ -59,54 +60,54 @@
   --duration-panel: 420ms;
   --delay-beat: 45ms;
 
-  /* Elevation & Glow Tokens */
-  --shadow-float: 0 10px 26px -10px rgba(20, 22, 20, 0.10), 0 3px 10px -4px rgba(20, 22, 20, 0.06);
-  --shadow-mini: 0 6px 16px -8px rgba(20, 22, 20, 0.12);
-  --shadow-accent-glow: 0 8px 22px -6px rgba(135, 185, 25, 0.38);
+  /* Quiet Elevation Tokens */
+  --shadow-float: 0 8px 20px -10px rgba(18, 18, 18, 0.12), 0 2px 6px -3px rgba(18, 18, 18, 0.06);
+  --shadow-mini: 0 4px 12px -6px rgba(18, 18, 18, 0.10);
+  --shadow-accent-glow: 0 6px 18px -6px rgba(109, 61, 140, 0.28);
 }
 
 .dark {
-  /* Primary Aesthetic: Dark Obsidian & Electric Lime */
-  --background: #101113;         /* Deep matte canvas */
-  --card: #181A1D;               /* Bento card surface */
-  --card-foreground: #F4F5F6;
-  --card-elevated: #212428;      /* Icon buttons, dropdown pills, sub-cards */
-  --popover: #1D2024;
-  --popover-foreground: #F4F5F6;
-  --muted: #1E2024;
-  --muted-foreground: #8C929B;   /* Cool slate metadata */
-  --secondary: #212428;
-  --secondary-foreground: #F4F5F6;
-  --border: #26292E;             /* Subtle hairline rule */
-  --border-strong: #353941;
-  --subtotal: #111315;
-  --input: #26292E;
-  --ring: #C3F550;               /* Acid lime focus ring */
+  /* Dark Mode: Charcoal Canvas, Cream Ink & Violet Accent */
+  --background: #121212;         /* Charcoal canvas */
+  --card: #1A1A1A;               /* Matte raised card */
+  --card-foreground: #E6E0D2;
+  --card-elevated: #232323;      /* Pills, dropdowns, hover tiles */
+  --popover: #1D1D1D;
+  --popover-foreground: #E6E0D2;
+  --muted: #1E1E1E;
+  --muted-foreground: #938E84;
+  --secondary: #232323;
+  --secondary-foreground: #E6E0D2;
+  --border: #2C2C2C;
+  --border-strong: #3F3F3F;
+  --subtotal: #161616;
+  --input: #2C2C2C;
+  --ring: #A36CC7;               /* Lighter violet for dark-mode contrast */
 
-  --foreground: #F4F5F6;         /* Crisp off-white text */
+  --foreground: #E6E0D2;         /* Cream ink — warm, zero halation */
 
-  --primary: #C3F550;            /* Electric acid lime */
-  --primary-foreground: #101113;
-  --accent: #C3F550;
-  --accent-foreground: #101113;
-  --accent-subtle: #C3F5501F;
+  --primary: #E6E0D2;
+  --primary-foreground: #121212;
+  --accent: #8B4FA8;             /* Signature violet (restrained) */
+  --accent-foreground: #F5F1E8;
+  --accent-subtle: #8B4FA824;
 
   /* Semantic Financial Accents */
-  --inflow: #C3F550;             /* Lime for inflows / positive trends */
-  --inflow-subtle: #C3F5501A;
-  --outflow: #F06C78;            /* Soft coral-rose */
-  --outflow-subtle: #F06C781A;
-  --savings: #68B5E8;            /* Crisp sky */
-  --savings-subtle: #68B5E81A;
-  --caution: #F2B84B;            /* Warm amber */
-  --caution-subtle: #F2B84B1A;
-  --destructive: #F05252;
-  --destructive-foreground: #FFFFFF;
+  --inflow: #6FA88B;
+  --inflow-subtle: #6FA88B1C;
+  --outflow: #D47B7B;
+  --outflow-subtle: #D47B7B1C;
+  --savings: #A36CC7;
+  --savings-subtle: #A36CC722;
+  --caution: #D1A964;
+  --caution-subtle: #D1A9641C;
+  --destructive: #DF6E6E;
+  --destructive-foreground: #121212;
 
-  /* Dark-Mode Elevation & Acid-Lime Glow */
-  --shadow-float: 0 14px 32px -12px rgba(0, 0, 0, 0.58), 0 4px 12px -4px rgba(0, 0, 0, 0.40);
-  --shadow-mini: 0 8px 18px -8px rgba(0, 0, 0, 0.48);
-  --shadow-accent-glow: 0 8px 24px -6px rgba(195, 245, 80, 0.30);
+  /* Subtle Dark Elevation */
+  --shadow-float: 0 12px 26px -12px rgba(0, 0, 0, 0.50), 0 3px 8px -4px rgba(0, 0, 0, 0.34);
+  --shadow-mini: 0 6px 14px -8px rgba(0, 0, 0, 0.42);
+  --shadow-accent-glow: 0 6px 20px -6px rgba(139, 79, 168, 0.35);
 }
 
 @theme inline {
@@ -145,7 +146,7 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
 
-  --radius-sm: calc(var(--radius-control) - 4px);
+  --radius-sm: calc(var(--radius-control) - 2px);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius);
   --radius-full: var(--radius-pill);
@@ -173,11 +174,43 @@
   }
 }
 
+/* Paper Texture Overlay (bundled via Vite from src/renderer/assets/textures/paper-380.jpg) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+
+  background-image: url("./assets/textures/paper-380.jpg");
+  background-repeat: no-repeat;
+  background-size: 118% auto;      /* Gently crops out the left-edge crease */
+  background-position: right center;
+
+  /* Strip the original blue tint; let only creases & paper grain show */
+  filter: grayscale(1) contrast(1.18);
+  mix-blend-mode: multiply;
+  opacity: 0.06;                   /* Light mode (Cream #E6E0D2) */
+}
+
+.dark body::before {
+  mix-blend-mode: screen;          /* Actually perceptible on deep Charcoal (#121212) */
+  opacity: 0.14;
+  filter: grayscale(1) contrast(1.35) brightness(0.85);
+}
+
+h1,
+h2 {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
 .kpi-value {
   font-family: var(--font-sans);
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 
 .ledger-amount {
@@ -355,9 +388,11 @@
 @keyframes mydas-donut-in {
   from {
     opacity: 0;
+    transform: scale(0.94);
   }
   to {
     opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -471,11 +506,17 @@
     filter 160ms var(--ease-editorial);
 }
 
+.chart-donut-enter {
+  transform-origin: 80px 80px;
+  animation: mydas-donut-in 380ms var(--ease-settle) backwards;
+}
+
 .chart-donut-seg {
-  animation: mydas-donut-in var(--duration-panel) var(--ease-settle) both;
+  transform-origin: 80px 80px;
   transition:
-    stroke-width 180ms var(--ease-editorial),
+    transform 240ms var(--ease-editorial),
     opacity 180ms var(--ease-editorial);
+  will-change: transform;
 }
 
 .progress-fill {
@@ -484,6 +525,150 @@
   transition:
     width var(--duration-panel) var(--ease-editorial),
     background-color 200ms ease;
+}
+
+/* Smooth Directional Flip / Cross-Fade Swap Transitions */
+@keyframes mydas-flip-out-left {
+  from {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+    filter: blur(0px);
+  }
+  to {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(-28px, 0, -24px) rotateY(3.5deg) scale(0.975);
+    filter: blur(2px);
+  }
+}
+
+@keyframes mydas-flip-in-right {
+  from {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(28px, 0, -24px) rotateY(-3.5deg) scale(0.975);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes mydas-flip-out-right {
+  from {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+    filter: blur(0px);
+  }
+  to {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(28px, 0, -24px) rotateY(-3.5deg) scale(0.975);
+    filter: blur(2px);
+  }
+}
+
+@keyframes mydas-flip-in-left {
+  from {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(-28px, 0, -24px) rotateY(3.5deg) scale(0.975);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes mydas-calendar-slide-next {
+  from {
+    opacity: 0.35;
+    transform: translate3d(16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mydas-calendar-slide-prev {
+  from {
+    opacity: 0.35;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mydas-panel-crossfade {
+  from {
+    opacity: 0.45;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mydas-drawer-in {
+  from {
+    opacity: 0.6;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mydas-drawer-in {
+  animation: mydas-drawer-in 260ms var(--ease-editorial) both;
+}
+
+.swap-stage {
+  position: relative;
+  transform-style: preserve-3d;
+}
+
+.swap-out-left {
+  transform-origin: center center;
+  animation: mydas-flip-out-left 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
+}
+
+.swap-in-right {
+  transform-origin: center center;
+  animation: mydas-flip-in-right 320ms var(--ease-editorial) both;
+  will-change: transform, opacity, filter;
+}
+
+.swap-out-right {
+  transform-origin: center center;
+  animation: mydas-flip-out-right 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
+}
+
+.swap-in-left {
+  transform-origin: center center;
+  animation: mydas-flip-in-left 320ms var(--ease-editorial) both;
+  will-change: transform, opacity, filter;
+}
+
+.calendar-slide-next {
+  animation: mydas-calendar-slide-next 240ms var(--ease-editorial) both;
+}
+
+.calendar-slide-prev {
+  animation: mydas-calendar-slide-prev 240ms var(--ease-editorial) both;
+}
+
+.panel-crossfade {
+  animation: mydas-panel-crossfade 180ms var(--ease-editorial) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -507,8 +692,17 @@
   .mydas-tab-content,
   .mydas-toast,
   .chart-bar,
+  .chart-donut-enter,
   .chart-donut-seg,
-  .progress-fill {
+  .progress-fill,
+  .swap-out-left,
+  .swap-in-right,
+  .swap-out-right,
+  .swap-in-left,
+  .calendar-slide-next,
+  .calendar-slide-prev,
+  .panel-crossfade,
+  .mydas-drawer-in {
     animation: none !important;
     transition: none !important;
   }

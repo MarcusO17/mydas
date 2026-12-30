@@ -1,7 +1,6 @@
-
 # mydas Design System (`DESIGN.md`)
 
-`mydas` is a desktop-first personal ledger and budgeting app built around a **Dark Bento Fintech** aesthetic: matte obsidian-charcoal cards, generous rounded geometry, quiet slate chrome, and a single electric acid-lime accent (`--accent`) that draws the eye immediately to active states, primary inflows, and progress tracks.
+`mydas` is a desktop-first personal ledger and budgeting app built around a **Warm Tactile & Grounded** aesthetic: a matte **Charcoal (`#121212`)** / **Cream (`#E6E0D2`)** palette with a restrained **Violet** signature accent, a subtle real-paper texture overlay (`Texturelabs_Paper_380XL.jpg`), and a plump, legible font pairing (**Onest** + **Maple Mono**) that keeps dense financial data calm and distinctive without drifting into generic fintech templates.
 
 Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), **Recharts**, and **lucide-react**.
 
@@ -9,58 +8,59 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
 
 ## 1. Visual Philosophy
 
-- **Matte obsidian bento:** Organize the screen into modular, generous rounded cards (`20px` radius) sitting on a darker recessed canvas. Use tonal elevation (`#101113` canvas → `#181A1D` card → `#212428` raised pill/chip) instead of harsh wireframe borders.
-- **One electric accent:** Acid lime (`--accent`) acts as the primary signature—used for the active navigation pill, active icon rail button, primary chart highlights, and progress fills. Keep secondary cards and text quiet neutral so the lime pops without visual fatigue.
-- **Floating pill navigation:** Replace heavy rectangular sidebars with a centered **top floating pill bar** for primary routes and a slim **left vertical icon rail** for quick utilities.
-- **Weighted, smooth motion:** Controls react instantly on press/hover (`120ms`), while cards, chart bars, and modals carry a deliberate `40ms–60ms` beat and glide smoothly into rest (`260ms–420ms`).
+- **Charcoal, Cream & Violet:** Use Charcoal (`#121212`) as the dark-mode canvas and light-mode ink, Cream (`#E6E0D2`) as the light-mode canvas and dark-mode ink, and a muted **Violet** as a restrained thread (active navigation indicator, focus rings, savings/wealth series, and exception markers). Let Charcoal and Cream carry ~90% of every screen so dense ledger tables stay calm.
+- **Tactile paper texture:** Layer a desaturated, softly blended scan of `Texturelabs_Paper_380XL.jpg` over the canvas (`multiply` at `0.055` on Cream; `soft-light` at `0.08` on Charcoal) to remove flatness without introducing harsh digital grain or muddy contrast. Crop out the left-edge fold via `background-size: 118% auto` (or permanently when exporting to WebP).
+- **Warm, chunky typography:** Pair **Onest** (`400`–`700`) for rounded, sturdy titles, UI chrome, and hero KPIs with **Maple Mono** (`500`–`600`) for aligned `tabular-nums` ledger columns, ISO dates, account paths, and ULIDs.
+- **Weighted, smooth motion:** Controls react instantly on press/hover (`120ms`), while cards, chart bars, and page swaps carry a deliberate, damped glide (`200ms–420ms`) with zero bounce.
 - **Intent over accounting jargon:** Present clean, human-readable actions (*Spent*, *Received*, *Moved*) while keeping raw double-entry postings one click or hover away.
 
 ---
 
 ## 2. Design Tokens (`apps/desktop/src/renderer/styles.css`)
 
-**Never hardcode Tailwind palette colors (e.g., `text-lime-400` or `bg-zinc-900`) for semantic meaning.** Always reference semantic CSS tokens so light/dark mode and re-themes stay synchronized.
+**Never hardcode Tailwind palette colors (e.g., `text-violet-500` or `bg-zinc-900`) for semantic meaning.** Always reference semantic CSS tokens so light/dark mode and re-themes stay synchronized.
 
 ```css
 @import "tailwindcss";
 
 :root {
-  /* Light Mode (Clean Matte Porcelain + Deep Lime Accent) */
-  --background: #F2F3F0;
-  --card: #FFFFFF;
-  --card-elevated: #F7F8F5;
-  --muted: #EAECE6;
-  --border: #E0E3DC;
-  --ring: #7DA81F;
+  /* Light Mode: Cream Canvas, Charcoal Ink & Violet Accent */
+  --background: #E6E0D2;         /* Warm cream canvas */
+  --card: #F2EDE2;               /* Slightly lighter vellum surface */
+  --card-elevated: #DBD3C2;      /* Hover wash / raised controls */
+  --muted: #DDD6C6;
+  --border: #C9C0AD;
+  --border-strong: #ABA089;
+  --ring: #6D3D8C;
 
-  --foreground: #141614;
-  --muted-foreground: #686E65;
+  --foreground: #121212;         /* Deep charcoal ink */
+  --muted-foreground: #5C564C;
 
-  --primary: #C3F550;
-  --primary-foreground: #111310;
-  --accent: #C3F550;
-  --accent-foreground: #111310;
-  --accent-subtle: #EDF7D4;
+  --primary: #121212;
+  --primary-foreground: #E6E0D2;
+  --accent: #6D3D8C;             /* Rich muted violet */
+  --accent-foreground: #F2EDE2;
+  --accent-subtle: #6D3D8C1A;
 
-  /* Semantic Financial Accents */
-  --inflow: #53800A;             /* Deep lime-green for light bg contrast */
-  --inflow-subtle: #E9F5D0;
-  --outflow: #C93A4A;
-  --outflow-subtle: #FCEBEE;
-  --savings: #2874A6;
-  --savings-subtle: #E8F2F8;
-  --caution: #B87B0E;
-  --caution-subtle: #FBF2E1;
-  --destructive: #D93848;
+  /* Semantic Financial Accents (tuned for legibility on Cream) */
+  --inflow: #255E42;
+  --inflow-subtle: #255E4218;
+  --outflow: #9B3636;
+  --outflow-subtle: #9B363618;
+  --savings: #6D3D8C;            /* Violet doubles naturally for Savings / Wealth */
+  --savings-subtle: #6D3D8C1A;
+  --caution: #946214;
+  --caution-subtle: #9462141A;
+  --destructive: #A62C2B;
 
-  /* Rounded Bento Geometry */
-  --radius: 1.25rem;             /* 20px — signature bento card radius */
-  --radius-control: 0.75rem;     /* 12px — inputs, inner mini-cards */
-  --radius-pill: 9999px;         /* Top nav pills, icon rail, chips */
+  /* Clean Desktop Geometry */
+  --radius: 0.5rem;              /* 8px — cards and panels */
+  --radius-control: 0.375rem;    /* 6px — inputs, buttons, inner tiles */
+  --radius-pill: 9999px;         /* Status badges and compact chips */
 
-  /* Typography — Clean Neo-Fintech */
-  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Commit Mono", ui-monospace, SFMono-Regular, monospace;
+  /* Typography — Onest (Google Fonts) + Maple Mono (Open-source) */
+  --font-sans: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Maple Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Deliberate, Smooth Weighted Motion */
   --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
@@ -74,45 +74,44 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
   --duration-panel: 420ms;
   --delay-beat: 45ms;
 
-  /* Elevation & Glow Tokens */
-  --shadow-float: 0 10px 26px -10px rgba(20, 22, 20, 0.10), 0 3px 10px -4px rgba(20, 22, 20, 0.06);
-  --shadow-mini: 0 6px 16px -8px rgba(20, 22, 20, 0.12);
-  --shadow-accent-glow: 0 8px 22px -6px rgba(135, 185, 25, 0.38);
+  /* Quiet Elevation Tokens */
+  --shadow-float: 0 8px 20px -10px rgba(18, 18, 18, 0.12), 0 2px 6px -3px rgba(18, 18, 18, 0.06);
+  --shadow-mini: 0 4px 12px -6px rgba(18, 18, 18, 0.10);
 }
 
 .dark {
-  /* Primary Aesthetic: Dark Obsidian & Electric Lime */
-  --background: #101113;         /* Deep matte canvas */
-  --card: #181A1D;               /* Bento card surface */
-  --card-elevated: #212428;      /* Icon buttons, dropdown pills, sub-cards */
-  --muted: #1E2024;
-  --border: #26292E;             /* Subtle hairline rule */
-  --ring: #C3F550;               /* Acid lime focus ring */
+  /* Dark Mode: Charcoal Canvas, Cream Ink & Violet Accent */
+  --background: #121212;         /* Charcoal canvas */
+  --card: #1A1A1A;               /* Matte raised card */
+  --card-elevated: #232323;      /* Pills, dropdowns, hover tiles */
+  --muted: #1E1E1E;
+  --border: #2C2C2C;
+  --border-strong: #3F3F3F;
+  --ring: #A36CC7;               /* Lighter violet for dark-mode contrast */
 
-  --foreground: #F4F5F6;         /* Crisp off-white text */
-  --muted-foreground: #8C929B;   /* Cool slate metadata */
+  --foreground: #E6E0D2;         /* Cream ink — warm, zero halation */
+  --muted-foreground: #938E84;
 
-  --primary: #C3F550;            /* Electric acid lime */
-  --primary-foreground: #101113;
-  --accent: #C3F550;
-  --accent-foreground: #101113;
-  --accent-subtle: #C3F5501F;
+  --primary: #E6E0D2;
+  --primary-foreground: #121212;
+  --accent: #8B4FA8;             /* Signature violet (restrained) */
+  --accent-foreground: #F5F1E8;
+  --accent-subtle: #8B4FA824;
 
   /* Semantic Financial Accents */
-  --inflow: #C3F550;             /* Lime for inflows / positive trends */
-  --inflow-subtle: #C3F5501A;
-  --outflow: #F06C78;            /* Soft coral-rose */
-  --outflow-subtle: #F06C781A;
-  --savings: #68B5E8;            /* Crisp sky */
-  --savings-subtle: #68B5E81A;
-  --caution: #F2B84B;            /* Warm amber */
-  --caution-subtle: #F2B84B1A;
-  --destructive: #F05252;
+  --inflow: #6FA88B;
+  --inflow-subtle: #6FA88B1C;
+  --outflow: #D47B7B;
+  --outflow-subtle: #D47B7B1C;
+  --savings: #A36CC7;
+  --savings-subtle: #A36CC722;
+  --caution: #D1A964;
+  --caution-subtle: #D1A9641C;
+  --destructive: #DF6E6E;
 
-  /* Dark-Mode Elevation & Acid-Lime Glow */
-  --shadow-float: 0 14px 32px -12px rgba(0, 0, 0, 0.58), 0 4px 12px -4px rgba(0, 0, 0, 0.40);
-  --shadow-mini: 0 8px 18px -8px rgba(0, 0, 0, 0.48);
-  --shadow-accent-glow: 0 8px 24px -6px rgba(195, 245, 80, 0.30);
+  /* Subtle Dark Elevation */
+  --shadow-float: 0 12px 26px -12px rgba(0, 0, 0, 0.50), 0 3px 8px -4px rgba(0, 0, 0, 0.34);
+  --shadow-mini: 0 6px 14px -8px rgba(0, 0, 0, 0.42);
 }
 
 @theme inline {
@@ -121,6 +120,7 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
   --color-card-elevated: var(--card-elevated);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-foreground: var(--foreground);
   --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
@@ -141,17 +141,48 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
 
-  --radius-sm: calc(var(--radius-control) - 4px);
+  --radius-sm: calc(var(--radius-control) - 2px);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius);
   --radius-full: var(--radius-pill);
 }
 
+/* Paper Texture Overlay (place file at apps/desktop/src/renderer/public/textures/paper-380.jpg) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+
+  background-image: url("/textures/paper-380.jpg");
+  background-repeat: no-repeat;
+  background-size: 118% auto;      /* Gently crops out the left-edge crease */
+  background-position: right center;
+
+  /* Strip the original blue tint; let only creases & paper grain show */
+  filter: grayscale(1) contrast(1.15);
+  mix-blend-mode: multiply;
+  opacity: 0.055;                  /* Light mode (Cream #E6E0D2) */
+}
+
+.dark body::before {
+  mix-blend-mode: soft-light;      /* Keeps Charcoal (#121212) deep, no muddy grey wash */
+  opacity: 0.08;
+  filter: grayscale(1) contrast(1.2) brightness(1.1);
+}
+
+h1, h2 {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
 .kpi-value {
   font-family: var(--font-sans);
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 
 .ledger-amount {
@@ -172,103 +203,3 @@ Built with **Tailwind CSS v4**, **shadcn/ui** (fully re-themed via CSS tokens), 
     --delay-beat: 0ms;
   }
 }
-
-```
-
----
-
-## 3. Typography & Numeric Rules
-
-* **Primary UI & KPIs:** `Plus Jakarta Sans` (`500`–`700`) — clean, geometric neo-fintech warmth for page greetings, card labels, pills, and bold tabular KPI figures.
-* **Ledger & Technical Data:** `Commit Mono` (`500`–`600`) with `font-variant-numeric: tabular-nums` — used for aligned ledger/budget columns, ISO-8601 dates (`YYYY-MM-DD`, `YYYY-MM`), account paths, and ULIDs.
-
-| Role | Font & Weight | Size / Line-Height | Notes |
-| --- | --- | --- | --- |
-| Page Title (`H1`) | `Plus Jakarta Sans` `600` | `1.5rem` / `1.875rem` | Tight tracking (`-0.02em`) |
-| KPI Hero Figure | `Plus Jakarta Sans` `600` | `1.75rem` / `2rem` | `tabular-nums`, `-0.025em` |
-| Card Title | `Plus Jakarta Sans` `500` | `0.9375rem` / `1.25rem` | Crisp, left-aligned |
-| Nav Pill / Button | `Plus Jakarta Sans` `500` | `0.8125rem` / `1rem` | Active pill uses `--accent` + dark ink |
-| Ledger / Table Cell | `Commit Mono` `500` | `0.8125rem` / `1.25rem` | Right-aligned for all amounts |
-| Meta / Trend / Helper | `Plus Jakarta Sans` `400`–`500` | `0.75rem` / `1rem` | `--muted-foreground` or `--inflow` |
-
-**Numeric Formatting:**
-
-* Right-align **every** numeric column and its corresponding header.
-* Render zero values (`0.00`) in `--muted-foreground` so real activity pops.
-* Always show explicit signs (`+` / `-`) on deltas and net-change figures.
-
----
-
-## 4. Motion & Pacing (Weighted Smooth)
-
-* **Easing curves:** `--ease-editorial` (`cubic-bezier(0.22, 1, 0.36, 1)`) for sliding indicators, hover lifts, and buttons; `--ease-settle` (`cubic-bezier(0.16, 1, 0.3, 1)`) for page entrances, staggered bento reveals, and overlays. No bouncy springs.
-* **Immediate touch, graceful page beat:** Hover, press, and active-pill slides react immediately (`0ms` delay). Page swaps run an interruptible `110ms` exit fade/drift followed by a `320ms` upward settle with `45ms` bento stagger (total perceived swap `~430ms`), backed by a stale-while-revalidate renderer view cache so revisiting tabs never flashes blank loading states.
-
-| Interaction | Duration | Delay | Behavior |
-| --- | --- | --- | --- |
-| Hover float (Bento cards) | `200ms` | `0ms` | Lift `-2.5px`, `--shadow-float`, `--border-strong` brighten |
-| Hover float (Mini-cards / chips) | `200ms` | `0ms` | Lift `-1.5px`, `--shadow-mini` |
-| Button press / micro-motion | `120–180ms` | `0ms` | Subtle `-1px` / `scale(1.015)` hover, `scale(0.97)` press, lime glow on primary CTAs |
-| Header Quick Entry `+` CTA | `240ms` | `0ms` | Smooth horizontal expansion to `"New Entry"` pill while rotating `+` `90°` |
-| Active nav pill / rail / tab switch | `240ms` | `0ms` | Sliding GPU-composited pill indicator |
-| Page swap | `110ms` out / `320ms` in | `0ms` | Fade + drift out, then upward settle into the new view |
-| Bento cards entrance | `380ms` | `45ms` stagger | Fade in + `8px` upward settle |
-| Chart bars / Donut / Progress fill | `420ms` | `35–45ms` stagger | Smooth grow/sweep from baseline with synced hover highlighting |
-| Quick Entry (`^N`) modal & Select | `260ms` / `180ms` | `0ms` | Backdrop fade; dialog/popover settles smoothly into rest |
-
-**Hover Float & Micro-Motion Guardrails:**
-
-* **Keep editing targets steady:** Bento KPI, chart, utility, credit-card, general, and module cards float gently (`float={true}`), while multi-row editable tables and large multi-field forms stay vertically stationary (`float={false}`) so clicking cells or typing never shifts under the cursor.
-* **Directional cues:** Circular `↗` card buttons glide diagonally (`+1.5px, -1.5px`); `"Plan →"` / `"View all →"` / `"Manage →"` links nudge their arrow right; period/year stepper chevrons nudge horizontally; Budget `"Show Jan–Dec"` chevron rotates `90°`.
-* **Cap perceived transition time at ~`450ms`** so daily ledger entry never feels sluggish.
-* **Never delay keyboard commits:** Pressing `Enter` in Quick Entry saves immediately; the animated toast pill and row fade-in carry the smooth motion.
-* **Honor `prefers-reduced-motion`:** Tokens zero out durations and disable transforms/animations automatically.
-
----
-
-## 5. Layout & Bento Architecture
-
-* **Top Navigation Bar:** Centered floating pill container (`bg-card`, `rounded-full`, `p-1`) holding primary routes (`Overview`, `Ledger`, `Budget`, `Settings`). Right side holds circular icon buttons (`Search`, `Notifications`, `Quick Entry ^N`).
-* **Slim Left Icon Rail (`w-14`):** Minimal floating vertical rail of circular icon buttons (`rounded-full`). The active item uses solid `--accent` (`#C3F550`) with dark ink.
-* **Dashboard Bento Grid:**
-* **Row 1 (4 KPI Cards):** Equal-width rounded cards with a subtle label, circular top-right `↗` action button (`bg-card-elevated`), large `tabular-nums` value, and a single trend/status line below.
-* **Row 2 (Asymmetric 7 / 5 Split):** Wide **Cash Flow** bar chart (gradient vertical bars fading from `--accent` to dark transparent + dashed reference line) paired with a **Total Spending** donut chart + clean tabular legend (`Dot | Category | Amount | %`).
-* **Row 3 (3-Column Utility Strip):** Goal progress bars (thick rounded pill tracks with `--accent` fill), **Recent Ledger** compact list (icon badge, title/category, date, right-aligned signed amount), and a `2×2` **Accounts** mini-card grid (`bg-card-elevated`, account icon, masked digits, balance).
-
-
-* **Ledger & Budget Tables:**
-* Compact `h-10` rows, subtle row hover, single `border-border` hairlines.
-* On the **Budget Plan** grid, collapse `Jan–Dec` by default to `Category | Default / Mo | Exceptions | YYYY Total`; clicking expands smoothly. Mark overridden/lumpy months with a `6px` `--caution` dot.
-* Expose double-entry internals on demand via a **Split postings** toggle or hover tooltip.
-
-
-* **Quick Entry (`^N`) & States:** Auto-focus the primary input (amount or payee); `Enter` submits, `Esc` closes. Empty states display a crisp icon, one-line explanation, and one primary action. Validation errors pair inline text with `--destructive` borders—never color alone.
-* **Icons:** `lucide-react` at `16px` (`strokeWidth={1.75}`) in nav/buttons and `14px` inside table rows and mini-cards.
-
----
-
-## 6. Chart Recipe: Cash Flow Gradient Bar (Recharts)
-
-Use this `<defs>` block inside `<BarChart>` to replicate the signature acid-lime-to-obsidian fade against `--card`:
-
-```tsx
-<defs>
-  <linearGradient id="cashFlowLime" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.95} />
-    <stop offset="55%" stopColor="var(--accent)" stopOpacity={0.35} />
-    <stop offset="100%" stopColor="var(--card)" stopOpacity={0.05} />
-  </linearGradient>
-</defs>
-
-<ReferenceLine stroke="var(--accent)" strokeDasharray="4 4" strokeOpacity="{0.55}" y="{targetMonthlyIncome}"/>
-
-<Bar 0, 0]} 8, animationDuration="{420}" animationEasing="ease-out" dataKey="amount" fill="url(#cashFlowLime)" radius="{[8,"/>
-
-```
-
----
-
-## 7. Component Primitives
-
-Primitives live in `apps/desktop/src/renderer/components/ui/` following standard shadcn/ui conventions (`button`, `card`, `input`, `badge`, `table`, `tabs`, `dialog`, `switch`, `select`). Keep all visual theming inside `styles.css` tokens rather than overriding colors page-by-page.
-
