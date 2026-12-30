@@ -1,0 +1,201 @@
+import type { AccountDefinition, AccountKind, LedgerEvent, NewLedgerEvent, Posting } from '@mydas/core';
+
+export type BudgetSection = 'income' | 'expenses' | 'savings';
+
+export type WriteCommand =
+  | {
+      kind: 'record_transaction';
+      date?: string;
+      effectiveDate: string;
+      payee?: string;
+      narration?: string;
+      tags?: string[];
+      postings: Posting[];
+      meta?: Record<string, string>;
+    }
+  | {
+      kind: 'void_event';
+      targetEventId: string;
+      effectiveDate: string;
+      reason?: string;
+    }
+  | {
+      kind: 'correct_event';
+      targetEventId: string;
+      date?: string;
+      effectiveDate: string;
+      payee?: string;
+      narration?: string;
+      tags?: string[];
+      postings: Posting[];
+      reason?: string;
+    }
+  | {
+      kind: 'set_budget';
+      period: string;     // YYYY-MM
+      category: string;   // e.g. "expenses:food", "income:salary", "savings:emergency"
+      amount: string;     // exact decimal string
+      currency: string;   // e.g. "MYR"
+      effectiveDate?: string;
+    }
+  | {
+      kind: 'set_budget_months';
+      periods: string[];  // e.g. ["2026-01", ..., "2026-12"]
+      category: string;
+      amount: string;
+      currency: string;
+    }
+  | {
+      kind: 'define_account';
+      account: string;
+      label: string;
+      accountKind: AccountKind;
+      currency: string;
+    }
+  | {
+      kind: 'raw_event';
+      event: NewLedgerEvent;
+    };
+
+export type ViewName =
+  | 'v_ledger_entries'
+  | 'v_budget_vs_actual'
+  | 'v_unbudgeted_spend'
+  | 'v_monthly_cashflow'
+  | 'v_category_breakdown'
+  | 'v_spending_trend'
+  | 'v_dashboard_kpis'
+  | 'v_periods'
+  | 'v_accounts'
+  | 'v_annual_budget_plan';
+
+export interface LedgerEntryRow {
+  eventId: string;
+  date: string;
+  effectiveDate: string;
+  period: string;
+  type: LedgerEvent['type'];
+  payee: string;
+  narration: string;
+  tags: string[];
+  isVoided: boolean;
+  replacedBy: string | null;
+  postings: Posting[];
+  /** Primary display posting (first expense/income/savings posting, else first posting). */
+  primaryAccount: string;
+  primaryAmount: string;
+  primaryCurrency: string;
+}
+
+export interface BudgetVsActualRow {
+  section: BudgetSection;
+  period: string;
+  category: string;
+  currency: string;
+  budgeted: string;
+  actual: string;
+  /** max(0, budgeted - actual) */
+  remaining: string;
+  /** max(0, actual - budgeted) */
+  excess: string;
+  percentUsed: string | null;
+  isOverBudget: boolean;
+}
+
+export interface AnnualBudgetRow {
+  section: BudgetSection;
+  category: string;
+  currency: string;
+  /** Map of '01'..'12' -> exact decimal string. */
+  months: Record<string, string>;
+  total: string;
+}
+
+export interface AnnualBudgetPlanResult {
+  year: string;
+  currency: string;
+  rows: AnnualBudgetRow[];
+  monthlyIncome: Record<string, string>;
+  monthlyExpenses: Record<string, string>;
+  monthlySavings: Record<string, string>;
+  monthlyUnassigned: Record<string, string>;
+  yearTotals: {
+    income: string;
+    expenses: string;
+    savings: string;
+    unassigned: string;
+  };
+}
+
+export interface UnbudgetedSpendRow {
+  period: string;
+  category: string;
+  currency: string;
+  actual: string;
+  txCount: number;
+}
+
+export interface MonthlyCashflowRow {
+  period: string;
+  currency: string;
+  income: string;
+  expenses: string;
+  net: string;
+}
+
+export interface CategoryBreakdownRow {
+  period: string;
+  category: string;
+  currency: string;
+  amount: string;
+  sharePercent: string;
+}
+
+export interface SpendingTrendRow {
+  effectiveDate: string;
+  period: string;
+  currency: string;
+  dailySpend: string;
+  cumulativeSpend: string;
+}
+
+export interface DashboardKpis {
+  period: string;
+  currency: string;
+  income: string;
+  totalSpent: string;
+  netCashFlow: string;
+  totalBudgeted: string;
+  budgetRemaining: string;
+  savingsRate: string | null;
+  unbudgetedCount: number;
+  transactionCount: number;
+}
+
+export interface ViewQueryParams {
+  period?: string;
+  year?: string;
+  currency?: string;
+  search?: string;
+  account?: string;
+  includeVoided?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ViewQueryResult<T = unknown> {
+  view: ViewName;
+  rows: T[];
+  total: number;
+}
+
+export interface MydasIpcApi {
+  write: (command: WriteCommand) => Promise<{ ok: true; event: LedgerEvent } | { ok: false; error: string }>;
+  queryView: <T = unknown>(
+    view: ViewName,
+    params?: ViewQueryParams,
+  ) => Promise<ViewQueryResult<T>>;
+  rebuildIndex: () => Promise<{ eventCount: number; postingCount: number; durationMs: number }>;
+}
+
+export type { AccountDefinition, AccountKind };

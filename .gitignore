@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+release/
+*.log
+.DS_Store
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/ledger.jsonl.tmp*
