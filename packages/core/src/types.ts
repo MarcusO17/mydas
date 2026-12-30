@@ -9,7 +9,9 @@ export type LedgerEventType =
   | 'rate_snapshot'
   | 'correction'
   | 'budget_allocation'
-  | 'account_definition';
+  | 'account_definition'
+  | 'category_definition'
+  | 'budget_group_config';
 
 export type AccountKind =
   | 'checking'
@@ -29,6 +31,28 @@ export interface AccountDefinition {
   kind: AccountKind;
   /** Default currency code, e.g. "MYR". */
   currency: string;
+  /** Optional bank, issuer, broker, or provider name. */
+  institution?: string;
+  /** Optional last 4 digits of card or account number. */
+  last4?: string;
+  /** Credit card limit (exact decimal string). */
+  creditLimit?: string;
+  /** Credit card statement closing day (1–31). */
+  statementDay?: string;
+  /** Credit card payment due day (1–31). */
+  dueDay?: string;
+  /** Credit card APR % (exact decimal string). */
+  apr?: string;
+  /** Savings account APY / interest rate % (exact decimal string). */
+  interestRate?: string;
+  /** Savings goal amount (exact decimal string). */
+  goalAmount?: string;
+  /** Free-form notes. */
+  notes?: string;
+  /** Live computed ledger balance (read-only projection from postings). */
+  currentBalance?: string;
+  /** Live computed available credit for credit cards (creditLimit - max(0, -currentBalance)). */
+  availableCredit?: string | null;
 }
 
 export interface Posting {

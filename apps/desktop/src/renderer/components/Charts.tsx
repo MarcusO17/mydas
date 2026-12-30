@@ -1,5 +1,6 @@
 import React from 'react';
-import type { CategoryBreakdownRow, MonthlyCashflowRow, SpendingTrendRow } from '@mydas/sdk';
+import type { CategoryBreakdownRow, MonthlyCashflowRow } from '@mydas/sdk';
+import { formatCategoryLabel } from '@/lib/utils';
 
 interface CashflowChartProps {
   rows: MonthlyCashflowRow[];
@@ -9,8 +10,8 @@ interface CashflowChartProps {
 export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) => {
   if (rows.length === 0) {
     return (
-      <div className="empty-state" style={{ padding: '32px 12px' }}>
-        <p style={{ margin: 0 }}>No cash-flow data for {currency} yet.</p>
+      <div className="py-12 text-center text-xs text-muted-foreground">
+        No cash-flow data for {currency} yet.
       </div>
     );
   }
@@ -20,27 +21,40 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
     1,
     ...recent.flatMap((r) => [Math.abs(Number(r.income)), Math.abs(Number(r.expenses))]),
   );
+  const avgIncome =
+    recent.reduce((acc, r) => acc + Math.abs(Number(r.income)), 0) / recent.length;
 
-  const width = 520;
-  const height = 210;
-  const padLeft = 52;
+  const width = 560;
+  const height = 228;
+  const padLeft = 48;
   const padBottom = 30;
-  const padTop = 14;
+  const padTop = 18;
   const plotW = width - padLeft - 14;
   const plotH = height - padTop - padBottom;
   const groupW = plotW / recent.length;
-  const barW = Math.min(24, Math.max(10, groupW * 0.28));
-
-  const gridTicks = [0, 0.5, 1];
+  const barW = Math.min(34, Math.max(16, groupW * 0.34));
+  const refY = padTop + plotH - (avgIncome / maxVal) * plotH;
 
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      style={{ width: '100%', height: 'auto', display: 'block' }}
+      className="block h-auto w-full"
       role="img"
-      aria-label="Monthly Cash Flow"
+      aria-label="Cash Flow Gradient Bar Chart"
     >
-      {gridTicks.map((t) => {
+      <defs>
+        <linearGradient id="cashFlowLime" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.95" />
+          <stop offset="55%" stopColor="var(--accent)" stopOpacity="0.35" />
+          <stop offset="100%" stopColor="var(--card)" stopOpacity="0.06" />
+        </linearGradient>
+        <linearGradient id="cashFlowOutflow" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--muted-foreground)" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="var(--card)" stopOpacity="0.08" />
+        </linearGradient>
+      </defs>
+
+      {[0, 0.5, 1].map((t) => {
         const y = padTop + plotH * (1 - t);
         const val = Math.round(maxVal * t);
         return (
@@ -50,16 +64,17 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
               y1={y}
               x2={width - 10}
               y2={y}
-              stroke="#E6E3DC"
+              stroke="var(--border)"
               strokeWidth="1"
+              strokeOpacity="0.7"
             />
             <text
               x={padLeft - 8}
               y={y + 3.5}
               textAnchor="end"
-              fill="#8A857B"
+              fill="var(--muted-foreground)"
               fontSize="10"
-              fontFamily="Commit Mono, ui-monospace, monospace"
+              fontFamily="ui-monospace, monospace"
             >
               {val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val}
             </text>
@@ -67,30 +82,43 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
         );
       })}
 
+      {/* Dashed reference line for average monthly income */}
+      {avgIncome > 0 && (
+        <line
+          x1={padLeft}
+          y1={refY}
+          x2={width - 10}
+          y2={refY}
+          stroke="var(--accent)"
+          strokeDasharray="4 4"
+          strokeOpacity="0.55"
+          strokeWidth="1"
+        />
+      )}
+
       {recent.map((r, i) => {
         const cx = padLeft + i * groupW + groupW / 2;
-        const incH = (Math.abs(Number(r.income)) / maxVal) * plotH;
-        const expH = (Math.abs(Number(r.expenses)) / maxVal) * plotH;
-
+        const incH = Math.max(4, (Math.abs(Number(r.income)) / maxVal) * plotH);
+        const expH = Math.max(4, (Math.abs(Number(r.expenses)) / maxVal) * plotH);
         return (
           <g key={r.period}>
             <rect
-              x={cx - barW - 2}
+              x={cx - barW - 3}
               y={padTop + plotH - incH}
               width={barW}
-              height={Math.max(incH, 1)}
-              fill="#1F5F4B"
-              rx="1"
+              height={incH}
+              fill="url(#cashFlowLime)"
+              rx="8"
             >
               <title>{`${r.period} Income: ${r.income} ${currency}`}</title>
             </rect>
             <rect
-              x={cx + 2}
+              x={cx + 3}
               y={padTop + plotH - expH}
               width={barW}
-              height={Math.max(expH, 1)}
-              fill="#8C2D2D"
-              rx="1"
+              height={expH}
+              fill="url(#cashFlowOutflow)"
+              rx="8"
             >
               <title>{`${r.period} Expenses: ${r.expenses} ${currency}`}</title>
             </rect>
@@ -98,9 +126,9 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
               x={cx}
               y={height - 10}
               textAnchor="middle"
-              fill="#5C5952"
-              fontSize="10"
-              fontFamily="Commit Mono, ui-monospace, monospace"
+              fill="var(--muted-foreground)"
+              fontSize="10.5"
+              fontFamily="ui-monospace, monospace"
             >
               {r.period.slice(2)}
             </text>
@@ -111,158 +139,109 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({ rows, currency }) 
   );
 };
 
-interface CategoryBarsProps {
+const DONUT_COLORS = [
+  'var(--accent)',
+  'var(--savings)',
+  'var(--caution)',
+  'var(--outflow)',
+  'var(--muted-foreground)',
+];
+
+interface SpendingDonutProps {
   rows: CategoryBreakdownRow[];
+  totalSpent: string;
   currency: string;
 }
 
-export const CategoryBars: React.FC<CategoryBarsProps> = ({ rows, currency }) => {
+export const SpendingDonutChart: React.FC<SpendingDonutProps> = ({
+  rows,
+  totalSpent,
+  currency,
+}) => {
   if (rows.length === 0) {
     return (
-      <div className="empty-state" style={{ padding: '32px 12px' }}>
-        <p style={{ margin: 0 }}>No categorized expenses in this period.</p>
+      <div className="py-12 text-center text-xs text-muted-foreground">
+        No categorized expenses in this period.
       </div>
     );
   }
 
-  const top = rows.slice(0, 6);
-  const maxVal = Math.max(1, ...top.map((r) => Number(r.amount)));
+  const top = rows.slice(0, 5);
+  const sum = top.reduce((acc, r) => acc + Math.max(0, Number(r.amount)), 0) || 1;
+  const radius = 58;
+  const strokeWidth = 16;
+  const circumference = 2 * Math.PI * radius;
 
-  return (
-    <div className="category-list">
-      {top.map((r) => {
-        const pct = Math.min(100, (Number(r.amount) / maxVal) * 100);
-        return (
-          <div key={`${r.category}-${r.currency}`}>
-            <div className="category-row-head">
-              <span>{r.category}</span>
-              <span>
-                {r.amount} {currency}{' '}
-                <span style={{ color: '#8A857B' }}>({r.sharePercent}%)</span>
-              </span>
-            </div>
-            <div className="bar-track">
-              <div
-                className="bar-fill over"
-                style={{ width: `${Math.max(pct, 2)}%` }}
-              />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-interface TrendLineChartProps {
-  rows: SpendingTrendRow[];
-  currency: string;
-}
-
-export const TrendLineChart: React.FC<TrendLineChartProps> = ({ rows, currency }) => {
-  if (rows.length === 0) {
-    return (
-      <div className="empty-state" style={{ padding: '24px 12px' }}>
-        <p style={{ margin: 0 }}>No daily spending recorded for this period.</p>
-      </div>
-    );
-  }
-
-  const width = 920;
-  const height = 170;
-  const padLeft = 56;
-  const padRight = 20;
-  const padTop = 14;
-  const padBottom = 28;
-  const plotW = width - padLeft - padRight;
-  const plotH = height - padTop - padBottom;
-
-  const maxVal = Math.max(1, ...rows.map((r) => Number(r.cumulativeSpend)));
-  const points = rows.map((r, i) => {
-    const x =
-      rows.length === 1
-        ? padLeft + plotW / 2
-        : padLeft + (i / (rows.length - 1)) * plotW;
-    const y = padTop + plotH - (Number(r.cumulativeSpend) / maxVal) * plotH;
-    return { x, y, row: r };
+  let offset = 0;
+  const segments = top.map((r, i) => {
+    const frac = Math.max(0, Number(r.amount)) / sum;
+    const len = frac * circumference;
+    const seg = {
+      row: r,
+      color: DONUT_COLORS[i % DONUT_COLORS.length],
+      dashArray: `${Math.max(len - 3, 1)} ${circumference}`,
+      dashOffset: -offset,
+    };
+    offset += len;
+    return seg;
   });
 
-  const linePath = points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(' ');
-  const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`;
-
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      style={{ width: '100%', height: 'auto', display: 'block' }}
-      role="img"
-      aria-label="Cumulative Spending Trend"
-    >
-      {[0, 0.5, 1].map((t) => {
-        const y = padTop + plotH * (1 - t);
-        const val = Math.round(maxVal * t);
-        return (
-          <g key={t}>
-            <line
-              x1={padLeft}
-              y1={y}
-              x2={width - padRight}
-              y2={y}
-              stroke="#E6E3DC"
-              strokeWidth="1"
-            />
-            <text
-              x={padLeft - 8}
-              y={y + 3.5}
-              textAnchor="end"
-              fill="#8A857B"
-              fontSize="10"
-              fontFamily="Commit Mono, ui-monospace, monospace"
+    <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+      <div className="relative h-40 w-40 shrink-0">
+        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90">
+          <circle
+            cx="80"
+            cy="80"
+            r={radius}
+            fill="none"
+            stroke="var(--card-elevated)"
+            strokeWidth={strokeWidth}
+          />
+          {segments.map((seg) => (
+            <circle
+              key={seg.row.category}
+              cx="80"
+              cy="80"
+              r={radius}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeDasharray={seg.dashArray}
+              strokeDashoffset={seg.dashOffset}
             >
-              {val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val}
-            </text>
-          </g>
-        );
-      })}
+              <title>{`${seg.row.category}: ${seg.row.amount} ${currency} (${seg.row.sharePercent}%)`}</title>
+            </circle>
+          ))}
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span className="text-[10.5px] text-muted-foreground">Spent</span>
+          <span className="kpi-value text-base">{totalSpent}</span>
+        </div>
+      </div>
 
-      <path d={areaPath} fill="#8C2D2D" fillOpacity="0.08" />
-      <path d={linePath} fill="none" stroke="#8C2D2D" strokeWidth="1.75" />
-
-      {points.map((p) => (
-        <circle key={p.row.effectiveDate} cx={p.x} cy={p.y} r="3" fill="#8C2D2D">
-          <title>
-            {`${p.row.effectiveDate}: Daily ${p.row.dailySpend} ${currency} · Cumulative ${p.row.cumulativeSpend} ${currency}`}
-          </title>
-        </circle>
-      ))}
-
-      {points.length > 0 && (
-        <>
-          <text
-            x={points[0].x}
-            y={height - 8}
-            textAnchor="start"
-            fill="#5C5952"
-            fontSize="10"
-            fontFamily="Commit Mono, ui-monospace, monospace"
+      {/* Clean tabular legend: Dot | Category | Amount | % */}
+      <div className="w-full min-w-0 space-y-2.5">
+        {segments.map((seg) => (
+          <div
+            key={seg.row.category}
+            className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-2.5 text-xs"
           >
-            {points[0].row.effectiveDate}
-          </text>
-          {points.length > 1 && (
-            <text
-              x={points[points.length - 1].x}
-              y={height - 8}
-              textAnchor="end"
-              fill="#5C5952"
-              fontSize="10"
-              fontFamily="Commit Mono, ui-monospace, monospace"
-            >
-              {points[points.length - 1].row.effectiveDate}
-            </text>
-          )}
-        </>
-      )}
-    </svg>
+            <span
+              className="h-2.5 w-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: seg.color }}
+            />
+            <span className="truncate text-foreground">
+              {formatCategoryLabel(seg.row.category)}
+            </span>
+            <span className="ledger-amount text-right text-foreground">{seg.row.amount}</span>
+            <span className="w-11 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+              {seg.row.sharePercent}%
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 };

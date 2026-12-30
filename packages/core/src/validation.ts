@@ -15,6 +15,8 @@ export const ALLOWED_EVENT_TYPES: readonly LedgerEventType[] = [
   'correction',
   'budget_allocation',
   'account_definition',
+  'category_definition',
+  'budget_group_config',
 ] as const;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -196,6 +198,24 @@ export function validateEvent(
       issues.push({
         field: 'meta.label',
         message: 'Account definition requires meta.label.',
+      });
+    }
+  }
+
+  if (event.type === 'category_definition') {
+    if (!event.meta?.category || event.meta.category.trim().length === 0) {
+      issues.push({
+        field: 'meta.category',
+        message: 'Category definition requires meta.category.',
+      });
+    }
+  }
+
+  if (event.type === 'budget_group_config') {
+    if (!event.meta?.configJson || event.meta.configJson.trim().length === 0) {
+      issues.push({
+        field: 'meta.configJson',
+        message: 'Budget group config requires meta.configJson.',
       });
     }
   }

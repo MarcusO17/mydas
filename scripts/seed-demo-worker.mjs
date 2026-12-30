@@ -34,13 +34,17 @@ if (fs.existsSync(dataDir)) {
 const store = new MydasStore({ dataDir });
 const sdk = new MydasSdk(store);
 
-// --- Starter Accounts / Payment Methods ---
+// --- Starter Accounts / Payment Methods (with type-specific fields & opening balances) ---
 sdk.write({
   kind: 'define_account',
   account: 'assets:checking:maybank',
   label: 'Checking Account',
   accountKind: 'checking',
   currency: 'MYR',
+  institution: 'Maybank',
+  last4: '4821',
+  openingBalance: '6500.00',
+  openingBalanceDate: '2026-10-01',
 });
 sdk.write({
   kind: 'define_account',
@@ -48,6 +52,14 @@ sdk.write({
   label: 'Maybank Credit Card',
   accountKind: 'credit_card',
   currency: 'MYR',
+  institution: 'Maybank',
+  last4: '9014',
+  creditLimit: '12000.00',
+  statementDay: '15',
+  dueDay: '5',
+  apr: '18.0',
+  openingBalance: '250.00',
+  openingBalanceDate: '2026-10-01',
 });
 sdk.write({
   kind: 'define_account',
@@ -55,6 +67,10 @@ sdk.write({
   label: "Touch 'n Go eWallet",
   accountKind: 'ewallet',
   currency: 'MYR',
+  institution: 'TNG Digital',
+  openingBalance: '350.00',
+  openingBalanceDate: '2026-10-01',
+  notes: 'Daily transit & kopi',
 });
 sdk.write({
   kind: 'define_account',
@@ -62,6 +78,12 @@ sdk.write({
   label: 'High-Yield Savings',
   accountKind: 'savings',
   currency: 'MYR',
+  institution: 'GXBank',
+  last4: '7712',
+  interestRate: '3.50',
+  goalAmount: '20000.00',
+  openingBalance: '14500.00',
+  openingBalanceDate: '2026-10-01',
 });
 
 const tx = (effectiveDate, payee, category, amount, extra = {}) => {
@@ -245,6 +267,24 @@ planYear('expenses:leisure', '150.00');
 
 planYear('savings:emergency', '600.00');
 planYear('savings:investments', '1640.00');
+
+// Exception example: higher dining target in December (vs 250 baseline)
+sdk.write({
+  kind: 'set_budget',
+  period: '2026-12',
+  category: 'expenses:dining',
+  amount: '400.00',
+  currency: 'MYR',
+});
+
+// Lumpy / scheduled annual event example: August trip only
+sdk.write({
+  kind: 'set_budget',
+  period: '2026-08',
+  category: 'expenses:travel',
+  amount: '1200.00',
+  currency: 'MYR',
+});
 
 const rebuild = sdk.rebuildIndex();
 store.close();

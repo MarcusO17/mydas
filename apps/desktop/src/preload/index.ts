@@ -8,4 +8,19 @@ const api: MydasIpcApi = {
   rebuildIndex: () => ipcRenderer.invoke('mydas:rebuildIndex'),
 };
 
+const windowControls = {
+  minimize: () => ipcRenderer.invoke('mydas:window:minimize') as Promise<void>,
+  toggleMaximize: () => ipcRenderer.invoke('mydas:window:toggleMaximize') as Promise<boolean>,
+  close: () => ipcRenderer.invoke('mydas:window:close') as Promise<void>,
+  isMaximized: () => ipcRenderer.invoke('mydas:window:isMaximized') as Promise<boolean>,
+  onMaximizedChange: (callback: (isMaximized: boolean) => void) => {
+    const listener = (_event: unknown, isMax: boolean) => callback(isMax);
+    ipcRenderer.on('mydas:window:maximized', listener);
+    return () => {
+      ipcRenderer.removeListener('mydas:window:maximized', listener);
+    };
+  },
+};
+
 contextBridge.exposeInMainWorld('mydas', api);
+contextBridge.exposeInMainWorld('mydasWindow', windowControls);

@@ -24,6 +24,21 @@ CREATE TABLE accounts (
   label TEXT NOT NULL,
   kind TEXT NOT NULL,
   currency TEXT NOT NULL,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
+);
+
+CREATE TABLE categories (
+  category TEXT PRIMARY KEY,
+  section TEXT NOT NULL,
+  group_id TEXT,
+  archived INTEGER NOT NULL DEFAULT 0,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
+);
+
+CREATE TABLE budget_groups (
+  id TEXT PRIMARY KEY,
+  config_json TEXT NOT NULL,
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
 );
 
@@ -204,6 +219,38 @@ export class SqliteIndex {
           label TEXT NOT NULL,
           kind TEXT NOT NULL,
           currency TEXT NOT NULL,
+          meta_json TEXT NOT NULL DEFAULT '{}',
+          event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
+        );
+      `);
+    } else {
+      const accCols = this.db.prepare('PRAGMA table_info(accounts)').all() as Array<{ name: string }>;
+      if (!accCols.some((c) => c.name === 'meta_json')) {
+        this.db.exec("ALTER TABLE accounts ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}';");
+      }
+    }
+    const categoriesTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='categories'")
+      .get();
+    if (!categoriesTable) {
+      this.db.exec(`
+        CREATE TABLE categories (
+          category TEXT PRIMARY KEY,
+          section TEXT NOT NULL,
+          group_id TEXT,
+          archived INTEGER NOT NULL DEFAULT 0,
+          event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
+        );
+      `);
+    }
+    const budgetGroupsTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='budget_groups'")
+      .get();
+    if (!budgetGroupsTable) {
+      this.db.exec(`
+        CREATE TABLE budget_groups (
+          id TEXT PRIMARY KEY,
+          config_json TEXT NOT NULL,
           event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
         );
       `);
@@ -228,6 +275,8 @@ export class SqliteIndex {
         DROP VIEW IF EXISTS v_unbudgeted_spend;
         DROP VIEW IF EXISTS v_budget_vs_actual;
         DROP VIEW IF EXISTS v_ledger_entries;
+        DROP TABLE IF EXISTS budget_groups;
+        DROP TABLE IF EXISTS categories;
         DROP TABLE IF EXISTS accounts;
         DROP TABLE IF EXISTS budget_targets;
         DROP TABLE IF EXISTS postings;
@@ -338,15 +387,59 @@ export class SqliteIndex {
       if (account && label) {
         this.db
           .prepare(`
-            INSERT INTO accounts (account, label, kind, currency, event_id)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO accounts (account, label, kind, currency, meta_json, event_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(account) DO UPDATE SET
               label = excluded.label,
               kind = excluded.kind,
               currency = excluded.currency,
+              meta_json = excluded.meta_json,
               event_id = excluded.event_id
           `)
-          .run(account, label, kind, currency, event.id);
+          .run(account, label, kind, currency, JSON.stringify(event.meta ?? {}), event.id);
+      }
+    }
+
+    // Handle category_definition upsert (timeless chart of accounts & group assignment)
+    if (event.type === 'category_definition') {
+      const category = (event.meta?.category ?? '').trim().toLowerCase();
+      const section =
+        event.meta?.section?.trim().toLowerCase() ||
+        (category.startsWith('income:')
+          ? 'income'
+          : category.startsWith('savings:') || category.startsWith('funds:')
+            ? 'savings'
+            : 'expenses');
+      const groupId = event.meta?.groupId?.trim() || null;
+      const archived = event.meta?.archived === '1' || event.meta?.archived === 'true' ? 1 : 0;
+      if (category) {
+        this.db
+          .prepare(`
+            INSERT INTO categories (category, section, group_id, archived, event_id)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(category) DO UPDATE SET
+              section = excluded.section,
+              group_id = excluded.group_id,
+              archived = excluded.archived,
+              event_id = excluded.event_id
+          `)
+          .run(category, section, groupId, archived, event.id);
+      }
+    }
+
+    // Handle budget_group_config upsert (sole source of truth for custom budget groups)
+    if (event.type === 'budget_group_config') {
+      const configJson = event.meta?.configJson?.trim();
+      if (configJson) {
+        this.db
+          .prepare(`
+            INSERT INTO budget_groups (id, config_json, event_id)
+            VALUES ('default', ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              config_json = excluded.config_json,
+              event_id = excluded.event_id
+          `)
+          .run(configJson, event.id);
       }
     }
 

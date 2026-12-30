@@ -1,32 +1,54 @@
 import React, { useEffect, useState } from 'react';
-import {
-  computeFiftyThirtyTwenty,
-  formatPeriodLabel,
-  shiftPeriod,
-} from '@mydas/module-planning';
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import { classifyExpenseGroup, inferMonthlyBaseline } from '@mydas/module-planning';
 import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
-import type {
-  AnnualBudgetPlanResult,
-  BudgetSection,
-  BudgetVsActualRow,
-  CategoryBreakdownRow,
-  MonthlyCashflowRow,
-  UnbudgetedSpendRow,
-} from '@mydas/sdk';
+import type { AnnualBudgetPlanResult, AnnualBudgetRow, BudgetGroupConfig } from '@mydas/sdk';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { cn, formatCategoryLabel } from '@/lib/utils';
 import { mydas } from '../api';
-
-type BudgetingMode = 'plan' | 'view' | '50-30-20';
 
 const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const;
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const QUARTER_END_MONTHS = new Set<string>(['03', '06', '09']);
 
-const SECTION_META: Array<{ key: BudgetSection; label: string; prefix: string; placeholder: string }> = [
-  { key: 'income', label: 'Income', prefix: 'income:', placeholder: 'income:salary' },
-  { key: 'expenses', label: 'Expenses', prefix: 'expenses:', placeholder: 'expenses:food' },
-  { key: 'savings', label: 'Savings', prefix: 'savings:', placeholder: 'savings:emergency' },
-];
+const DEFAULT_GROUP_CONFIG: BudgetGroupConfig = {
+  incomeLabel: 'Income',
+  savingsLabel: 'Savings & Wealth',
+  expenseGroups: [
+    { id: 'fixed', label: 'Fixed Commitments' },
+    { id: 'variable', label: 'Variable Lifestyle' },
+  ],
+};
 
-function formatCompact(val: string): string {
+function slugifyGroupId(label: string): string {
+  const base = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || `group-${Date.now()}`;
+}
+
+function formatCompact(val: string | null | undefined): string {
+  if (val === null || val === undefined) return '—';
   const num = Number(val);
   if (!Number.isFinite(num) || num === 0) return '—';
   const rounded = Math.round(num);
@@ -36,82 +58,160 @@ function formatCompact(val: string): string {
   return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function pctOfIncome(amount: string, income: string): string {
+  const inc = Number(income);
+  if (!Number.isFinite(inc) || inc <= 0) return '—';
+  return `${((Number(amount) / inc) * 100).toFixed(1)}%`;
+}
+
+interface EditingState {
+  category: string;
+  month: 'default' | (typeof MONTHS)[number];
+}
+
 interface BudgetingViewProps {
-  period: string;
-  onChangePeriod: (p: string) => void;
+  defaultYear: string;
   currency: string;
   onChangeCurrency: (c: string) => void;
   refreshToken: number;
-  showRule503020: boolean;
   onNotify: (msg: string) => void;
   onDataChanged: () => void;
 }
 
 export const BudgetingView: React.FC<BudgetingViewProps> = ({
-  period,
-  onChangePeriod,
+  defaultYear,
   currency,
   onChangeCurrency,
   refreshToken,
-  showRule503020,
   onNotify,
   onDataChanged,
 }) => {
-  const [mode, setMode] = useState<BudgetingMode>('plan');
-  const [planYear, setPlanYear] = useState(period.slice(0, 4));
+  const [planYear, setPlanYear] = useState(defaultYear);
   const [plan, setPlan] = useState<AnnualBudgetPlanResult | null>(null);
+  const [showMonths, setShowMonths] = useState(false);
 
-  const [rows, setRows] = useState<BudgetVsActualRow[]>([]);
-  const [unbudgeted, setUnbudgeted] = useState<UnbudgetedSpendRow[]>([]);
-  const [income, setIncome] = useState('0.00');
-  const [categories, setCategories] = useState<CategoryBreakdownRow[]>([]);
+  const groupConfig: BudgetGroupConfig = plan?.groupConfig ?? DEFAULT_GROUP_CONFIG;
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState('');
 
-  const [editingCell, setEditingCell] = useState<{ category: string; month: string } | null>(null);
+  const [addingInSection, setAddingInSection] = useState<string | null>(null);
+  const [inlineCatName, setInlineCatName] = useState('');
+  const [inlineCatAmount, setInlineCatAmount] = useState('');
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [newGroupLabel, setNewGroupLabel] = useState('');
+
+  const [editing, setEditing] = useState<EditingState | null>(null);
   const [editingValue, setEditingValue] = useState('');
 
-  const [newSection, setNewSection] = useState<BudgetSection>('expenses');
-  const [newCategory, setNewCategory] = useState('expenses:travel');
-  const [newAmount, setNewAmount] = useState('');
-
-  useEffect(() => {
-    if (!showRule503020 && mode === '50-30-20') {
-      setMode('plan');
+  const persistGroupConfig = async (next: BudgetGroupConfig) => {
+    const res = await mydas.write({
+      kind: 'save_budget_groups',
+      incomeLabel: next.incomeLabel,
+      savingsLabel: next.savingsLabel,
+      expenseGroups: next.expenseGroups,
+    });
+    if (!res.ok) {
+      onNotify(`Error: ${res.error}`);
+      return;
     }
-  }, [showRule503020, mode]);
+    onDataChanged();
+  };
 
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [planRes, bRes, uRes, cfRes, catRes] = await Promise.all([
-        mydas.queryView<AnnualBudgetPlanResult>('v_annual_budget_plan', {
-          year: planYear,
-          currency,
-        }),
-        mydas.queryView<BudgetVsActualRow>('v_budget_vs_actual', { period, currency }),
-        mydas.queryView<UnbudgetedSpendRow>('v_unbudgeted_spend', { period, currency }),
-        mydas.queryView<MonthlyCashflowRow>('v_monthly_cashflow', { currency }),
-        mydas.queryView<CategoryBreakdownRow>('v_category_breakdown', { period, currency }),
-      ]);
+      const planRes = await mydas.queryView<AnnualBudgetPlanResult>('v_annual_budget_plan', {
+        year: planYear,
+        currency,
+      });
       if (!active) return;
       setPlan(planRes.rows[0] ?? null);
-      setRows(bRes.rows);
-      setUnbudgeted(uRes.rows);
-      const cf = cfRes.rows.find((r) => r.period === period && r.currency === currency);
-      setIncome(cf?.income ?? '0.00');
-      setCategories(catRes.rows);
     };
     void load();
     return () => {
       active = false;
     };
-  }, [planYear, period, currency, refreshToken]);
+  }, [planYear, currency, refreshToken]);
 
-  const report503020 = computeFiftyThirtyTwenty({
-    period,
-    currency,
-    income,
-    categories,
-  });
+  const resolveExpenseGroupId = (row: AnnualBudgetRow): string => {
+    const validIds = new Set(groupConfig.expenseGroups.map((g) => g.id));
+    if (row.groupId && validIds.has(row.groupId)) return row.groupId;
+    const fallback = classifyExpenseGroup(row.category);
+    if (validIds.has(fallback)) return fallback;
+    return groupConfig.expenseGroups[0].id;
+  };
+
+  const handleMoveCategoryGroup = async (category: string, targetGroupId: string) => {
+    const res = await mydas.write({
+      kind: 'define_category',
+      category,
+      groupId: targetGroupId,
+    });
+    if (!res.ok) {
+      onNotify(`Error: ${res.error}`);
+      return;
+    }
+    onDataChanged();
+  };
+
+  const commitRenameSection = async (sectionKey: string) => {
+    const clean = renamingValue.trim();
+    setRenamingKey(null);
+    if (!clean) return;
+    const next: BudgetGroupConfig =
+      sectionKey === 'income'
+        ? { ...groupConfig, incomeLabel: clean }
+        : sectionKey === 'savings'
+          ? { ...groupConfig, savingsLabel: clean }
+          : {
+              ...groupConfig,
+              expenseGroups: groupConfig.expenseGroups.map((g) =>
+                g.id === sectionKey ? { ...g, label: clean } : g,
+              ),
+            };
+    await persistGroupConfig(next);
+  };
+
+  const commitAddGroup = async () => {
+    const clean = newGroupLabel.trim();
+    if (!clean) {
+      setAddingGroup(false);
+      return;
+    }
+    let id = slugifyGroupId(clean);
+    const existing = new Set(groupConfig.expenseGroups.map((g) => g.id));
+    let n = 2;
+    while (existing.has(id)) {
+      id = `${slugifyGroupId(clean)}-${n++}`;
+    }
+    setNewGroupLabel('');
+    setAddingGroup(false);
+    await persistGroupConfig({
+      ...groupConfig,
+      expenseGroups: [...groupConfig.expenseGroups, { id, label: clean }],
+    });
+    onNotify(`Added group: ${clean}`);
+  };
+
+  const handleDeleteGroup = async (groupId: string) => {
+    if (groupConfig.expenseGroups.length <= 1) return;
+    const fallbackId = groupConfig.expenseGroups.find((g) => g.id !== groupId)!.id;
+    const affected = (plan?.rows ?? []).filter(
+      (r) => r.section === 'expenses' && r.groupId === groupId,
+    );
+    for (const row of affected) {
+      await mydas.write({
+        kind: 'define_category',
+        category: row.category,
+        groupId: fallbackId,
+      });
+    }
+    await persistGroupConfig({
+      ...groupConfig,
+      expenseGroups: groupConfig.expenseGroups.filter((g) => g.id !== groupId),
+    });
+    if (addingInSection === groupId) setAddingInSection(null);
+  };
 
   const saveCell = async (category: string, targetPeriod: string, amountStr: string) => {
     const clean = amountStr.trim() || '0';
@@ -127,576 +227,797 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
       currency,
     });
     if (res.ok) {
-      setEditingCell(null);
-      onNotify(`Saved ${category} · ${targetPeriod} → ${clean} ${currency}`);
+      setEditing(null);
+      onNotify(`Saved ${formatCategoryLabel(category)} · ${targetPeriod} → ${clean} ${currency}`);
       onDataChanged();
     } else {
       onNotify(`Error: ${res.error}`);
     }
   };
 
-  const fillAcrossYear = async (category: string, monthsMap: Record<string, string>) => {
-    // Pick the most recent non-zero month value to repeat across the year.
-    let seed = '0.00';
-    for (let i = MONTHS.length - 1; i >= 0; i--) {
-      const val = monthsMap[MONTHS[i]];
-      if (Number(val) > 0) {
-        seed = val;
-        break;
+  const saveRange = async (category: string, startMonthIdx: number, amountStr: string) => {
+    const clean = amountStr.trim() || '0';
+    if (!/^\d+(?:\.\d+)?$/.test(clean)) {
+      onNotify('Enter a valid non-negative decimal amount (e.g. 500 or 500.00).');
+      return;
+    }
+    const periods = MONTHS.slice(startMonthIdx).map((m) => `${planYear}-${m}`);
+    const res = await mydas.write({
+      kind: 'set_budget_months',
+      periods,
+      category: category.trim().toLowerCase(),
+      amount: clean,
+      currency,
+    });
+    if (res.ok) {
+      setEditing(null);
+      onNotify(
+        startMonthIdx === 0
+          ? `Updated ${formatCategoryLabel(category)} baseline → ${clean} ${currency}/mo (${planYear})`
+          : `Filled ${formatCategoryLabel(category)} forward (${MONTH_LABELS[startMonthIdx]}–Dec) → ${clean} ${currency}`,
+      );
+      onDataChanged();
+    } else {
+      onNotify(`Error: ${res.error}`);
+    }
+  };
+
+  const commitInlineCategory = async (sectionKey: string) => {
+    const rawCat = inlineCatName.trim().toLowerCase();
+    const cleanAmt = inlineCatAmount.trim() || '0';
+    if (!rawCat) {
+      setAddingInSection(null);
+      return;
+    }
+    if (!/^\d+(?:\.\d+)?$/.test(cleanAmt)) {
+      onNotify('Enter a valid non-negative amount (e.g. 300 or 0 for lumpy).');
+      return;
+    }
+    const prefix =
+      sectionKey === 'income' ? 'income:' : sectionKey === 'savings' ? 'savings:' : 'expenses:';
+    const category = rawCat.includes(':') ? rawCat : `${prefix}${rawCat}`;
+
+    // 1. Always register the timeless category definition (carries across all years)
+    const defRes = await mydas.write({
+      kind: 'define_category',
+      category,
+      groupId: sectionKey !== 'income' && sectionKey !== 'savings' ? sectionKey : undefined,
+    });
+    if (!defRes.ok) {
+      onNotify(`Error: ${defRes.error}`);
+      return;
+    }
+
+    // 2. Only write 12 budget_allocation events when a non-zero baseline was supplied
+    if (Number(cleanAmt) > 0) {
+      const periods = MONTHS.map((m) => `${planYear}-${m}`);
+      const res = await mydas.write({
+        kind: 'set_budget_months',
+        periods,
+        category,
+        amount: cleanAmt,
+        currency,
+      });
+      if (!res.ok) {
+        onNotify(`Error: ${res.error}`);
+        return;
       }
     }
-    if (Number(seed) === 0) {
-      onNotify(`Enter at least one non-zero month in ${category} first.`);
-      return;
-    }
-    const periods = MONTHS.map((m) => `${planYear}-${m}`);
-    const res = await mydas.write({
-      kind: 'set_budget_months',
-      periods,
-      category,
-      amount: seed,
-      currency,
-    });
-    if (res.ok) {
-      onNotify(`Filled ${category} with ${seed} ${currency} across ${planYear}`);
-      onDataChanged();
-    } else {
-      onNotify(`Error: ${res.error}`);
-    }
+
+    setInlineCatName('');
+    setInlineCatAmount('');
+    setAddingInSection(null);
+    onNotify(
+      Number(cleanAmt) > 0
+        ? `Added ${formatCategoryLabel(category)} (${cleanAmt} ${currency}/mo)`
+        : `Added ${formatCategoryLabel(category)} (carries across all years)`,
+    );
+    onDataChanged();
   };
 
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const rawCat = newCategory.trim().toLowerCase();
-    const cleanAmt = newAmount.trim();
-    if (!rawCat || !/^\d+(?:\.\d+)?$/.test(cleanAmt)) {
-      onNotify('Enter a valid category and amount.');
-      return;
-    }
-    const sectionPrefix = SECTION_META.find((s) => s.key === newSection)!.prefix;
-    const category = rawCat.includes(':') ? rawCat : `${sectionPrefix}${rawCat}`;
-    const periods = MONTHS.map((m) => `${planYear}-${m}`);
-    const res = await mydas.write({
-      kind: 'set_budget_months',
-      periods,
-      category,
-      amount: cleanAmt,
-      currency,
-    });
-    if (res.ok) {
-      onNotify(`Added ${category} (${cleanAmt} ${currency}/mo for ${planYear})`);
-      setNewAmount('');
-      onDataChanged();
-    } else {
-      onNotify(`Error: ${res.error}`);
-    }
-  };
+  const incomeRows = (plan?.rows ?? []).filter((r) => r.section === 'income');
+  const allExpenseRows = (plan?.rows ?? []).filter((r) => r.section === 'expenses');
+  const savingsRows = (plan?.rows ?? []).filter((r) => r.section === 'savings');
+  const balancedMonthsCount = plan
+    ? MONTHS.filter((m) => Math.abs(Number(plan.monthlyUnassigned[m])) < 0.01).length
+    : 0;
+  const colCount = showMonths ? 15 : 4;
 
-  const subtitle =
-    mode === 'plan'
-      ? `Full-year ${planYear} · ${currency} · Zero-based plan (v_annual_budget_plan)`
-      : mode === 'view'
-        ? `${formatPeriodLabel(period)} · ${currency} · Tracked vs. Budget (v_budget_vs_actual)`
-        : `${formatPeriodLabel(period)} · ${currency} · 50 / 30 / 20 lens`;
+  const offMonths = plan
+    ? MONTHS.map((m, idx) => ({
+        m,
+        label: MONTH_LABELS[idx],
+        val: plan.monthlyUnassigned[m],
+      })).filter((x) => Math.abs(Number(x.val)) >= 0.01)
+    : [];
 
-  return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Budget</h1>
-          <div className="page-subtitle">{subtitle}</div>
-        </div>
-        <div className="header-controls">
-          <div className="mode-switcher" role="tablist" aria-label="Budget view mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'plan'}
-              className={mode === 'plan' ? 'active' : ''}
-              onClick={() => setMode('plan')}
-            >
-              Plan (Year)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'view'}
-              className={mode === 'view' ? 'active' : ''}
-              onClick={() => setMode('view')}
-            >
-              View (Actuals)
-            </button>
-            {showRule503020 && (
+  const renderSectionHeader = (
+    sectionKey: string,
+    label: string,
+    toneClass: string,
+    canDelete = false,
+  ) => {
+    const isRenaming = renamingKey === sectionKey;
+    return (
+      <TableRow className={cn('hover:bg-transparent', toneClass)}>
+        <TableCell colSpan={colCount} className="sticky left-0 py-2 px-3">
+          <div className="flex items-center justify-between gap-2">
+            {isRenaming ? (
+              <Input
+                className="h-6 w-52 bg-background px-2 text-xs font-semibold"
+                value={renamingValue}
+                autoFocus
+                onChange={(e) => setRenamingValue(e.target.value)}
+                onBlur={() => commitRenameSection(sectionKey)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitRenameSection(sectionKey);
+                  else if (e.key === 'Escape') setRenamingKey(null);
+                }}
+              />
+            ) : (
               <button
                 type="button"
-                role="tab"
-                aria-selected={mode === '50-30-20'}
-                className={mode === '50-30-20' ? 'active' : ''}
-                onClick={() => setMode('50-30-20')}
+                className="group inline-flex items-center gap-2 text-xs font-semibold cursor-pointer"
+                title="Click to rename group"
+                onClick={() => {
+                  setRenamingKey(sectionKey);
+                  setRenamingValue(label);
+                }}
               >
-                50 / 30 / 20
+                <span>{label}</span>
+                <span className="font-mono text-[9.5px] font-normal opacity-0 transition-opacity group-hover:opacity-60">
+                  rename
+                </span>
               </button>
             )}
+
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[10.5px] opacity-75 hover:opacity-100"
+                onClick={() => {
+                  setAddingInSection(sectionKey);
+                  setInlineCatName('');
+                  setInlineCatAmount('');
+                }}
+              >
+                <Plus className="h-3 w-3" /> Add category
+              </Button>
+              {canDelete && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 opacity-60 hover:opacity-100"
+                  title="Remove group (categories move to first group)"
+                  onClick={() => handleDeleteGroup(sectionKey)}
+                >
+                  <X className="h-3 w-3" />
+                </Button>
+              )}
+            </div>
           </div>
+        </TableCell>
+      </TableRow>
+    );
+  };
 
-          {mode === 'plan' ? (
-            <div className="period-switcher">
-              <button type="button" onClick={() => setPlanYear(String(Number(planYear) - 1))}>
-                ‹
-              </button>
-              <span className="period-label">{planYear}</span>
-              <button type="button" onClick={() => setPlanYear(String(Number(planYear) + 1))}>
-                ›
-              </button>
-            </div>
+  const renderInlineAddRow = (sectionKey: string) => {
+    if (addingInSection !== sectionKey) return null;
+    const placeholder =
+      sectionKey === 'income'
+        ? 'e.g. bonus'
+        : sectionKey === 'savings'
+          ? 'e.g. holiday'
+          : 'e.g. travel';
+    return (
+      <TableRow className="bg-muted/30">
+        <TableCell className="sticky left-0 py-1.5">
+          <Input
+            list="plan-categories"
+            className="h-7 font-mono"
+            placeholder={placeholder}
+            value={inlineCatName}
+            autoFocus
+            onChange={(e) => setInlineCatName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void commitInlineCategory(sectionKey);
+              else if (e.key === 'Escape') setAddingInSection(null);
+            }}
+          />
+        </TableCell>
+        <TableCell className="py-1.5">
+          <Input
+            inputMode="decimal"
+            className="h-7 text-right font-mono tabular-nums"
+            placeholder="0 / mo"
+            value={inlineCatAmount}
+            onChange={(e) => setInlineCatAmount(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void commitInlineCategory(sectionKey);
+              else if (e.key === 'Escape') setAddingInSection(null);
+            }}
+          />
+        </TableCell>
+        <TableCell colSpan={colCount - 2} className="py-1.5">
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => void commitInlineCategory(sectionKey)}>
+              Add
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setAddingInSection(null)}>
+              Cancel
+            </Button>
+            <span className="font-mono text-[10.5px] text-muted-foreground">
+              Enter 0 for scheduled / lumpy
+            </span>
+          </div>
+        </TableCell>
+      </TableRow>
+    );
+  };
+
+  const renderPlanRow = (row: AnnualBudgetRow, isExpense = false) => {
+    const baseline = inferMonthlyBaseline(row.months);
+    const baselineNum = baseline !== null ? Number(baseline) : null;
+    const isEditingDefault = editing?.category === row.category && editing?.month === 'default';
+    const exceptions = MONTHS.map((m, idx) => ({
+      m,
+      label: MONTH_LABELS[idx],
+      val: row.months[m],
+      valNum: Number(row.months[m]),
+    })).filter(
+      (x) => x.valNum > 0 && (baselineNum === null || Math.abs(x.valNum - baselineNum) >= 0.005),
+    );
+    const currentGroupId = isExpense ? resolveExpenseGroupId(row) : null;
+
+    return (
+      <TableRow key={row.category}>
+        <TableCell className="sticky left-0 min-w-[220px] bg-card py-1.5 border-r" title={row.category}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-sans text-[13px] font-medium">
+              {formatCategoryLabel(row.category)}
+              {baseline === null && Number(row.total) > 0 && (
+                <span className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground">
+                  scheduled
+                </span>
+              )}
+            </span>
+            {isExpense && groupConfig.expenseGroups.length > 1 && (
+              <Select
+                value={currentGroupId ?? ''}
+                onValueChange={(v) => handleMoveCategoryGroup(row.category, v)}
+              >
+                <SelectTrigger className="h-6 w-auto border-transparent bg-transparent px-1.5 text-[10px] text-muted-foreground hover:border-border hover:bg-muted">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {groupConfig.expenseGroups.map((g) => (
+                    <SelectItem key={g.id} value={g.id}>
+                      {g.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+        </TableCell>
+
+        <TableCell className="min-w-[112px] border-r bg-muted/30 py-1 text-right font-mono tabular-nums">
+          {isEditingDefault ? (
+            <Input
+              className="ml-auto h-7 w-24 text-right font-mono tabular-nums"
+              value={editingValue}
+              autoFocus
+              onChange={(e) => setEditingValue(e.target.value)}
+              onBlur={() => setEditing(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void saveRange(row.category, 0, editingValue);
+                else if (e.key === 'Escape') setEditing(null);
+              }}
+            />
           ) : (
-            <div className="period-switcher">
-              <button type="button" onClick={() => onChangePeriod(shiftPeriod(period, -1))}>
-                ‹
-              </button>
-              <span className="period-label">{period}</span>
-              <button type="button" onClick={() => onChangePeriod(shiftPeriod(period, 1))}>
-                ›
-              </button>
-            </div>
+            <button
+              type="button"
+              className="w-full rounded-sm px-2 py-1 text-right text-xs font-medium hover:bg-muted cursor-pointer"
+              title="Edit baseline across all 12 months"
+              onClick={() => {
+                setEditing({ category: row.category, month: 'default' });
+                setEditingValue(baseline ?? '');
+              }}
+            >
+              {formatCompact(baseline)}
+            </button>
           )}
+        </TableCell>
 
-          <select
-            className="select"
-            value={currency}
-            onChange={(e) => onChangeCurrency(e.target.value)}
-            aria-label="Currency"
+        {!showMonths ? (
+          <TableCell className="py-1.5">
+            {exceptions.length === 0 ? (
+              <span className="font-mono text-[11px] text-muted-foreground/60">All 12 match</span>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {exceptions.map((ex) => (
+                  <button
+                    key={ex.m}
+                    type="button"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-caution/25 bg-caution-subtle px-2 py-0.5 font-mono text-[11px] text-caution hover:opacity-90 cursor-pointer"
+                    onClick={() => {
+                      setShowMonths(true);
+                      setEditing({ category: row.category, month: ex.m });
+                      setEditingValue(ex.val);
+                    }}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-caution" />
+                    {ex.label}: {formatCompact(ex.val)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </TableCell>
+        ) : (
+          MONTHS.map((m, idx) => {
+            const val = row.months[m];
+            const valNum = Number(val);
+            const isEditingCell = editing?.category === row.category && editing?.month === m;
+            const isInherited = baselineNum !== null && Math.abs(valNum - baselineNum) < 0.005;
+            const isException =
+              valNum > 0 && (baselineNum === null || Math.abs(valNum - baselineNum) >= 0.005);
+
+            return (
+              <TableCell
+                key={m}
+                className={cn(
+                  'py-1 px-1.5 text-right font-mono tabular-nums',
+                  QUARTER_END_MONTHS.has(m) && 'border-r',
+                )}
+              >
+                {isEditingCell ? (
+                  <div className="inline-flex items-center gap-0.5">
+                    <Input
+                      className="h-6 w-16 px-1 text-right font-mono text-[11px] tabular-nums"
+                      value={editingValue}
+                      autoFocus
+                      onChange={(e) => setEditingValue(e.target.value)}
+                      onBlur={(e) => {
+                        if (
+                          !e.relatedTarget ||
+                          !(e.relatedTarget as HTMLElement).dataset.fillForward
+                        ) {
+                          setEditing(null);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === 'ArrowRight') && e.shiftKey) {
+                          e.preventDefault();
+                          void saveRange(row.category, idx, editingValue);
+                        } else if (e.key === 'Enter') {
+                          void saveCell(row.category, `${planYear}-${m}`, editingValue);
+                        } else if (e.key === 'Escape') {
+                          setEditing(null);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-fill-forward="true"
+                      className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px] hover:bg-primary hover:text-primary-foreground cursor-pointer"
+                      title={`Fill forward (${MONTH_LABELS[idx]}–Dec)`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void saveRange(row.category, idx, editingValue)}
+                    >
+                      →
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={cn(
+                      'inline-flex w-full items-center justify-end gap-1 rounded-sm px-1.5 py-1 text-[11.5px] hover:bg-muted cursor-pointer',
+                      isInherited && 'opacity-35',
+                      isException && 'font-semibold text-foreground',
+                    )}
+                    onClick={() => {
+                      setEditing({ category: row.category, month: m });
+                      setEditingValue(valNum === 0 ? '' : val);
+                    }}
+                  >
+                    {isException && <span className="h-1.5 w-1.5 rounded-full bg-caution" />}
+                    {formatCompact(val)}
+                  </button>
+                )}
+              </TableCell>
+            );
+          })
+        )}
+
+        <TableCell className="min-w-[100px] border-l bg-muted/30 py-1.5 text-right font-mono font-medium tabular-nums">
+          {formatCompact(row.total)}
+        </TableCell>
+      </TableRow>
+    );
+  };
+
+  const renderSubtotalRow = (
+    label: string,
+    sectionRows: AnnualBudgetRow[],
+    totalsMap: Record<string, string>,
+    yearTotal: string,
+    toneClass: string,
+  ) => {
+    const baselineSum = sectionRows.reduce((acc, r) => {
+      const b = inferMonthlyBaseline(r.months);
+      return acc + (b !== null ? Number(b) : 0);
+    }, 0);
+    return (
+      <TableRow
+        className={cn(
+          'border-t border-border-strong bg-subtotal font-semibold hover:bg-subtotal',
+          toneClass,
+        )}
+      >
+        <TableCell className={cn('sticky left-0 border-r bg-subtotal py-2 text-xs', toneClass)}>
+          {label}
+        </TableCell>
+        <TableCell className="border-r py-2 text-right font-mono tabular-nums">
+          {baselineSum > 0 ? formatCompact(baselineSum.toFixed(2)) : '—'}
+        </TableCell>
+        {!showMonths ? (
+          <TableCell className="py-2" />
+        ) : (
+          MONTHS.map((m) => (
+            <TableCell
+              key={m}
+              className={cn(
+                'py-2 text-right font-mono tabular-nums',
+                QUARTER_END_MONTHS.has(m) && 'border-r',
+              )}
+            >
+              {formatCompact(totalsMap[m])}
+            </TableCell>
+          ))
+        )}
+        <TableCell className="border-l py-2 text-right font-mono tabular-nums">
+          {formatCompact(yearTotal)}
+        </TableCell>
+      </TableRow>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Budget</h1>
+          <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
+            Annual {planYear} baseline &amp; exceptions · {currency}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setShowMonths((s) => !s);
+              setEditing(null);
+            }}
           >
-            {COMMON_CURRENCIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+            {showMonths ? (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" /> Hide Jan–Dec
+              </>
+            ) : (
+              <>
+                <ChevronRight className="h-3.5 w-3.5" /> Show Jan–Dec
+              </>
+            )}
+          </Button>
+          <div className="inline-flex items-center rounded-md border bg-card">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 rounded-none border-r"
+              onClick={() => setPlanYear(String(Number(planYear) - 1))}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </Button>
+            <span className="min-w-[60px] px-2 text-center font-mono text-xs tabular-nums">
+              {planYear}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 rounded-none border-l"
+              onClick={() => setPlanYear(String(Number(planYear) + 1))}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <Select value={currency} onValueChange={onChangeCurrency}>
+            <SelectTrigger className="w-24">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {COMMON_CURRENCIES.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {c}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
-      {/* -------------------- PLAN (12-MONTH GRID) -------------------- */}
-      {mode === 'plan' && (
-        <div>
-          <form onSubmit={handleAddCategory} className="filter-bar" style={{ marginBottom: 16 }}>
-            <select
-              className="select"
-              value={newSection}
-              onChange={(e) => {
-                const next = e.target.value as BudgetSection;
-                setNewSection(next);
-                setNewCategory(SECTION_META.find((s) => s.key === next)!.placeholder);
-              }}
-              aria-label="Budget section"
-            >
-              <option value="income">Income</option>
-              <option value="expenses">Expenses</option>
-              <option value="savings">Savings</option>
-            </select>
-            <datalist id="plan-categories">
-              {COMMON_ACCOUNTS.map((acc) => (
-                <option key={acc} value={acc} />
-              ))}
-              <option value="savings:emergency" />
-              <option value="savings:investments" />
-              <option value="funds:sinking" />
-            </datalist>
-            <input
-              list="plan-categories"
-              className="input"
-              placeholder="expenses:food"
-              value={newCategory}
-              onChange={(e) => setNewCategory(e.target.value)}
-              style={{ minWidth: 210 }}
-            />
-            <input
-              type="text"
-              className="input"
-              placeholder="Monthly target (e.g. 500)"
-              value={newAmount}
-              onChange={(e) => setNewAmount(e.target.value)}
-              style={{ width: 170 }}
-            />
-            <button type="submit" className="btn btn-primary">
-              + Add to {planYear}
-            </button>
-          </form>
+      <datalist id="plan-categories">
+        {COMMON_ACCOUNTS.map((acc) => (
+          <option key={acc} value={acc} />
+        ))}
+        <option value="savings:emergency" />
+        <option value="savings:investments" />
+        <option value="funds:sinking" />
+      </datalist>
 
-          <div className="plan-scroll">
-            <table className="plan-table">
-              <thead>
-                <tr>
-                  <th className="sticky-col">Category</th>
-                  {MONTH_LABELS.map((lbl, idx) => {
-                    const unassigned = plan ? Number(plan.monthlyUnassigned[MONTHS[idx]]) : 0;
-                    const isBalanced = plan && plan.rows.length > 0 && Math.abs(unassigned) < 0.01;
-                    return (
-                      <th key={lbl} className="num">
-                        {lbl}
-                        {isBalanced && <span className="plan-check"> ✓</span>}
-                      </th>
-                    );
-                  })}
-                  <th className="num total-col">{planYear}</th>
-                  <th className="fill-col" title="Copy latest value across year" />
-                </tr>
-              </thead>
-              <tbody>
-                {/* Zero-Based Status row */}
-                {plan && (
-                  <tr className="plan-status-row">
-                    <td className="sticky-col">Surplus / Unassigned</td>
-                    {MONTHS.map((m) => {
-                      const val = Number(plan.monthlyUnassigned[m]);
-                      const cls =
-                        Math.abs(val) < 0.01
-                          ? ''
-                          : val > 0
-                            ? 'tone-positive'
-                            : 'tone-negative';
-                      return (
-                        <td key={m} className={`num ${cls}`}>
-                          {Math.abs(val) < 0.01 ? '0' : formatCompact(plan.monthlyUnassigned[m])}
-                        </td>
-                      );
-                    })}
-                    <td
-                      className={`num total-col ${
-                        Math.abs(Number(plan.yearTotals.unassigned)) < 0.01
-                          ? ''
-                          : Number(plan.yearTotals.unassigned) > 0
-                            ? 'tone-positive'
-                            : 'tone-negative'
-                      }`}
-                    >
-                      {Math.abs(Number(plan.yearTotals.unassigned)) < 0.01
-                        ? '0'
-                        : formatCompact(plan.yearTotals.unassigned)}
-                    </td>
-                    <td />
-                  </tr>
-                )}
-
-                {SECTION_META.map((sec) => {
-                  const sectionRows = (plan?.rows ?? []).filter((r) => r.section === sec.key);
-                  const totalsMap =
-                    sec.key === 'income'
-                      ? plan?.monthlyIncome
-                      : sec.key === 'expenses'
-                        ? plan?.monthlyExpenses
-                        : plan?.monthlySavings;
-                  const yearTotal =
-                    sec.key === 'income'
-                      ? plan?.yearTotals.income
-                      : sec.key === 'expenses'
-                        ? plan?.yearTotals.expenses
-                        : plan?.yearTotals.savings;
-
-                  return (
-                    <React.Fragment key={sec.key}>
-                      <tr className={`plan-section-head sec-${sec.key}`}>
-                        <td className="sticky-col" colSpan={15}>
-                          {sec.label}
-                        </td>
-                      </tr>
-                      {sectionRows.length === 0 ? (
-                        <tr>
-                          <td
-                            className="sticky-col"
-                            colSpan={15}
-                            style={{ color: 'var(--text-muted)', fontSize: 11.5 }}
-                          >
-                            No {sec.label.toLowerCase()} planned for {planYear}.
-                          </td>
-                        </tr>
-                      ) : (
-                        sectionRows.map((row) => (
-                          <tr key={row.category}>
-                            <td className="sticky-col plan-cat-cell" title={row.category}>
-                              {row.category.replace(/^(income|expenses|savings|funds):/, '')}
-                            </td>
-                            {MONTHS.map((m) => {
-                              const isEditing =
-                                editingCell?.category === row.category &&
-                                editingCell?.month === m;
-                              return (
-                                <td key={m} className="num plan-cell">
-                                  {isEditing ? (
-                                    <input
-                                      type="text"
-                                      className="plan-cell-input"
-                                      value={editingValue}
-                                      autoFocus
-                                      onChange={(e) => setEditingValue(e.target.value)}
-                                      onBlur={() => setEditingCell(null)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          void saveCell(row.category, `${planYear}-${m}`, editingValue);
-                                        } else if (e.key === 'Escape') {
-                                          setEditingCell(null);
-                                        }
-                                      }}
-                                    />
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="plan-cell-btn"
-                                      onClick={() => {
-                                        setEditingCell({ category: row.category, month: m });
-                                        setEditingValue(
-                                          Number(row.months[m]) === 0 ? '' : row.months[m],
-                                        );
-                                      }}
-                                    >
-                                      {formatCompact(row.months[m])}
-                                    </button>
-                                  )}
-                                </td>
-                              );
-                            })}
-                            <td className="num total-col">{formatCompact(row.total)}</td>
-                            <td className="fill-col">
-                              <button
-                                type="button"
-                                className="plan-fill-btn"
-                                title="Fill latest non-zero value across all 12 months"
-                                onClick={() => void fillAcrossYear(row.category, row.months)}
-                              >
-                                →
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                      {totalsMap && (
-                        <tr className="plan-subtotal-row">
-                          <td className="sticky-col">Total {sec.label}</td>
-                          {MONTHS.map((m) => (
-                            <td key={m} className="num">
-                              {formatCompact(totalsMap[m])}
-                            </td>
-                          ))}
-                          <td className="num total-col">{formatCompact(yearTotal ?? '0.00')}</td>
-                          <td />
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card className="p-4">
+          <div className="text-xs font-medium text-muted-foreground">Annual Income</div>
+          <div className="mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums text-inflow">
+            {formatCompact(plan?.yearTotals.income)}
           </div>
-
-          <div className="lens-note">
-            <strong>Full-year planning:</strong> Click any month cell to edit and press{' '}
-            <code>Enter</code> to append a <code>budget_allocation</code> event. Use{' '}
-            <code>→</code> on any row to repeat its value across all 12 months. Switch to{' '}
-            <strong>View (Actuals)</strong> or the <strong>Dashboard</strong> to track live spend
-            against this plan.
+          <div className="mt-1 font-mono text-xs text-muted-foreground">
+            {currency} planned in {planYear}
           </div>
-        </div>
-      )}
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-muted-foreground">Planned Spend</div>
+          <div className="mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums text-outflow">
+            {formatCompact(plan?.yearTotals.expenses)}
+          </div>
+          <div className="mt-1 font-mono text-xs text-muted-foreground">
+            {plan ? pctOfIncome(plan.yearTotals.expenses, plan.yearTotals.income) : '—'} of income
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-muted-foreground">Planned Savings</div>
+          <div className="mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums text-savings">
+            {formatCompact(plan?.yearTotals.savings)}
+          </div>
+          <div className="mt-1 font-mono text-xs text-muted-foreground">
+            {plan ? pctOfIncome(plan.yearTotals.savings, plan.yearTotals.income) : '—'} of income
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-muted-foreground">Months Balanced</div>
+          <div
+            className={cn(
+              'mt-1.5 font-mono text-[28px] leading-8 font-semibold tracking-tight tabular-nums',
+              balancedMonthsCount === 12 ? 'text-inflow' : 'text-outflow',
+            )}
+          >
+            {balancedMonthsCount} / 12
+          </div>
+          <div className="mt-1 font-mono text-xs text-muted-foreground">zero-based status</div>
+        </Card>
+      </div>
 
-      {/* -------------------- VIEW (TRACKED VS BUDGET) -------------------- */}
-      {mode === 'view' && (
-        <div>
-          {SECTION_META.map((sec) => {
-            const secRows = rows.filter((r) => r.section === sec.key);
-            if (secRows.length === 0) return null;
-            return (
-              <div key={sec.key} className="table-wrap" style={{ marginBottom: 20 }}>
-                <table className="ledger-table">
-                  <thead>
-                    <tr>
-                      <th>{sec.label}</th>
-                      <th className="num">Tracked</th>
-                      <th className="num">Budget</th>
-                      <th className="num">% Comp.</th>
-                      <th className="num">Remaining</th>
-                      <th className="num">Excess</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {secRows.map((r) => (
-                      <tr key={`${r.category}-${r.currency}`}>
-                        <td>{r.category}</td>
-                        <td className="num">{r.actual}</td>
-                        <td className="num">{r.budgeted}</td>
-                        <td className="num">
-                          {r.percentUsed !== null ? `${r.percentUsed}%` : '—'}
-                        </td>
-                        <td className="num tone-positive">
-                          {Number(r.remaining) > 0 ? r.remaining : '—'}
-                        </td>
-                        <td className="num tone-negative">
-                          {Number(r.excess) > 0 ? r.excess : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })}
-
-          {rows.length === 0 && (
-            <div className="table-wrap" style={{ marginBottom: 20 }}>
-              <div className="empty-state">
-                <h3>No budget targets for {period}</h3>
-                <p>Switch to Plan (Year) to fill out your monthly targets.</p>
-              </div>
-            </div>
-          )}
-
-          {unbudgeted.length > 0 && (
-            <div className="card">
-              <h2 className="card-title">Unbudgeted Spend</h2>
-              <p className="card-subtitle" style={{ marginBottom: 0 }}>
-                Active expense categories with no target for {period} · v_unbudgeted_spend
-              </p>
-              <div className="unbudgeted-list">
-                {unbudgeted.map((u) => (
-                  <div key={`${u.category}-${u.currency}`} className="unbudgeted-item">
-                    <div>
-                      <div className="mono" style={{ fontSize: 12 }}>
-                        {u.category}
-                      </div>
-                      <div className="mono" style={{ fontSize: 11, color: '#8C2D2D', marginTop: 2 }}>
-                        {u.actual} {u.currency} · {u.txCount} tx
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void saveCell(u.category, period, u.actual)}
-                    >
-                      Add to Plan
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* -------------------- 50 / 30 / 20 LENS -------------------- */}
-      {mode === '50-30-20' && (
-        <div>
-          <div className="bucket-grid">
-            {report503020.buckets.map((bucket) => {
-              const barPct =
-                bucket.percentOfTarget !== null
-                  ? Math.min(100, Math.max(0, Number(bucket.percentOfTarget)))
-                  : 0;
-              const varianceNum = Number(bucket.variance);
-              const varianceLabel =
-                bucket.key === 'savings'
-                  ? varianceNum >= 0
-                    ? `+${bucket.variance} ahead`
-                    : `${bucket.variance} behind`
-                  : varianceNum >= 0
-                    ? `${bucket.variance} left`
-                    : `${Math.abs(varianceNum).toFixed(2)} over`;
-
-              return (
-                <div key={bucket.key} className="bucket-card">
-                  <div className="bucket-head">
-                    <h2 className="bucket-title">{bucket.label}</h2>
-                    <span className="bucket-share">Target {bucket.targetPercent}%</span>
-                  </div>
-                  <div
-                    className={`bucket-figure ${bucket.isHealthy ? 'tone-positive' : 'tone-negative'}`}
+      <Card className="overflow-hidden">
+        <Table className={showMonths ? 'min-w-[1100px]' : 'w-full'}>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="sticky left-0 min-w-[220px] border-r bg-muted/60">
+                Category
+              </TableHead>
+              <TableHead className="min-w-[112px] border-r bg-muted/60 text-right">
+                Default / Mo
+              </TableHead>
+              {!showMonths ? (
+                <TableHead>Exceptions (Jan–Dec)</TableHead>
+              ) : (
+                MONTH_LABELS.map((lbl, idx) => (
+                  <TableHead
+                    key={lbl}
+                    className={cn(
+                      'text-right',
+                      QUARTER_END_MONTHS.has(MONTHS[idx]) && 'border-r',
+                    )}
                   >
-                    {bucket.actualAmount}
-                  </div>
-                  <div className="bucket-sub">
-                    of {bucket.targetAmount} {currency} target
-                  </div>
-                  <div className="bar-track">
-                    <div
-                      className={`bar-fill ${bucket.isHealthy ? '' : 'over'}`}
-                      style={{ width: `${barPct}%` }}
-                    />
-                  </div>
-                  <div className="bucket-foot">
-                    <span>
-                      {bucket.actualPercent !== null ? `${bucket.actualPercent}% of income` : '—'}
-                    </span>
-                    <span className={bucket.isHealthy ? 'tone-positive' : 'tone-negative'}>
-                      {varianceLabel}
-                    </span>
-                  </div>
-                </div>
+                    {lbl}
+                  </TableHead>
+                ))
+              )}
+              <TableHead className="min-w-[100px] border-l bg-muted/60 text-right">
+                {planYear} Total
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {renderSectionHeader('income', groupConfig.incomeLabel, 'bg-inflow-subtle text-inflow')}
+            {incomeRows.length === 0 && addingInSection !== 'income' ? (
+              <TableRow>
+                <TableCell colSpan={colCount} className="text-muted-foreground">
+                  No income planned for {planYear}.
+                </TableCell>
+              </TableRow>
+            ) : (
+              incomeRows.map((r) => renderPlanRow(r, false))
+            )}
+            {renderInlineAddRow('income')}
+            {plan &&
+              renderSubtotalRow(
+                `Total ${groupConfig.incomeLabel}`,
+                incomeRows,
+                plan.monthlyIncome,
+                plan.yearTotals.income,
+                'text-inflow',
+              )}
+
+            {groupConfig.expenseGroups.map((group) => {
+              const groupRows = allExpenseRows.filter(
+                (r) => resolveExpenseGroupId(r) === group.id,
+              );
+              return (
+                <React.Fragment key={group.id}>
+                  {renderSectionHeader(
+                    group.id,
+                    group.label,
+                    'bg-outflow-subtle text-outflow',
+                    groupConfig.expenseGroups.length > 1,
+                  )}
+                  {groupRows.length === 0 && addingInSection !== group.id ? (
+                    <TableRow>
+                      <TableCell colSpan={colCount} className="text-muted-foreground">
+                        No categories yet — click <strong>+ Add category</strong> above or move one
+                        here.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    groupRows.map((r) => renderPlanRow(r, true))
+                  )}
+                  {renderInlineAddRow(group.id)}
+                </React.Fragment>
               );
             })}
-          </div>
 
-          <div className="table-wrap">
-            {categories.length === 0 ? (
-              <div className="empty-state">
-                <h3>No expenses in {period}</h3>
-                <p>
-                  Record transactions in {currency} to see how they roll into Needs, Wants, and
-                  Savings.
-                </p>
-              </div>
+            <TableRow className="bg-muted/20 hover:bg-muted/40">
+              <TableCell colSpan={colCount} className="py-1.5">
+                {addingGroup ? (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      className="h-7 w-56"
+                      placeholder="New group name (e.g. Giving)"
+                      value={newGroupLabel}
+                      autoFocus
+                      onChange={(e) => setNewGroupLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitAddGroup();
+                        else if (e.key === 'Escape') setAddingGroup(false);
+                      }}
+                    />
+                    <Button size="sm" onClick={commitAddGroup}>
+                      Add Group
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setAddingGroup(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-1.5 text-muted-foreground"
+                    onClick={() => setAddingGroup(true)}
+                  >
+                    <Plus className="h-3 w-3" /> Add expense group
+                  </Button>
+                )}
+              </TableCell>
+            </TableRow>
+
+            {plan &&
+              renderSubtotalRow(
+                'Total Expenses',
+                allExpenseRows,
+                plan.monthlyExpenses,
+                plan.yearTotals.expenses,
+                'text-outflow',
+              )}
+
+            {renderSectionHeader('savings', groupConfig.savingsLabel, 'bg-savings-subtle text-savings')}
+            {savingsRows.length === 0 && addingInSection !== 'savings' ? (
+              <TableRow>
+                <TableCell colSpan={colCount} className="text-muted-foreground">
+                  No savings goals planned.
+                </TableCell>
+              </TableRow>
             ) : (
-              <table className="ledger-table">
-                <thead>
-                  <tr>
-                    <th>Bucket</th>
-                    <th>Category</th>
-                    <th className="num">Actual ({currency})</th>
-                    <th className="num">Share of Expenses</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report503020.buckets
-                    .filter((b) => b.key !== 'savings')
-                    .flatMap((bucket) =>
-                      bucket.categories.map((cat) => (
-                        <tr key={`${bucket.key}-${cat.category}`}>
-                          <td>
-                            <span className="tag-pill">{bucket.label}</span>
-                          </td>
-                          <td>{cat.category}</td>
-                          <td className="num">{cat.amount}</td>
-                          <td className="num">{cat.sharePercent}%</td>
-                        </tr>
-                      )),
-                    )}
-                  <tr>
-                    <td>
-                      <span className="tag-pill">Savings</span>
-                    </td>
-                    <td style={{ color: 'var(--text-secondary)' }}>
-                      Income ({report503020.income}) − Expenses ({report503020.totalExpenses})
-                    </td>
-                    <td
-                      className={`num ${report503020.buckets[2].isHealthy ? 'tone-positive' : 'tone-negative'}`}
-                    >
-                      {report503020.buckets[2].actualAmount}
-                    </td>
-                    <td className="num">
-                      {report503020.buckets[2].actualPercent !== null
-                        ? `${report503020.buckets[2].actualPercent}% of income`
-                        : '—'}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              savingsRows.map((r) => renderPlanRow(r, false))
             )}
-          </div>
+            {renderInlineAddRow('savings')}
+            {plan &&
+              renderSubtotalRow(
+                `Total ${groupConfig.savingsLabel}`,
+                savingsRows,
+                plan.monthlySavings,
+                plan.yearTotals.savings,
+                'text-savings',
+              )}
+          </TableBody>
 
-          <div className="lens-note">
-            <strong>Toggleable module:</strong> Enable or disable the 50 / 30 / 20 Rule anytime from{' '}
-            <strong>Modules</strong>. It reads the exact same events in{' '}
-            <code>data/ledger.jsonl</code> without modifying or duplicating data.
-          </div>
-        </div>
-      )}
+          {plan && (
+            <TableFooter className="border-t-2 border-border-strong bg-card-elevated">
+              <TableRow className="bg-card-elevated hover:bg-card-elevated">
+                <TableCell className="sticky left-0 border-r bg-card-elevated py-3 font-semibold text-foreground">
+                  Unassigned / Surplus
+                </TableCell>
+                <TableCell className="border-r py-3 text-right font-mono text-[11px] text-muted-foreground">
+                  {balancedMonthsCount === 12 ? 'Balanced ✓' : `${12 - balancedMonthsCount} off`}
+                </TableCell>
+                {!showMonths ? (
+                  <TableCell className="py-3">
+                    {offMonths.length === 0 ? (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        All 12 months balanced
+                      </span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {offMonths.map((om) => (
+                          <button
+                            key={om.m}
+                            type="button"
+                            onClick={() => setShowMonths(true)}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] cursor-pointer',
+                              Number(om.val) < 0
+                                ? 'border-outflow/25 bg-outflow-subtle text-outflow'
+                                : 'border-inflow/25 bg-inflow-subtle text-inflow',
+                            )}
+                          >
+                            {om.label}: {formatCompact(om.val)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </TableCell>
+                ) : (
+                  MONTHS.map((m) => {
+                    const val = Number(plan.monthlyUnassigned[m]);
+                    const isZero = Math.abs(val) < 0.01;
+                    return (
+                      <TableCell
+                        key={m}
+                        className={cn(
+                          'py-3 text-right font-mono tabular-nums',
+                          QUARTER_END_MONTHS.has(m) && 'border-r',
+                          isZero
+                            ? 'font-normal text-muted-foreground'
+                            : val > 0
+                              ? 'text-inflow'
+                              : 'text-outflow',
+                        )}
+                      >
+                        {isZero ? '0' : formatCompact(plan.monthlyUnassigned[m])}
+                      </TableCell>
+                    );
+                  })
+                )}
+                <TableCell
+                  className={cn(
+                    'border-l py-3 text-right font-mono tabular-nums',
+                    Math.abs(Number(plan.yearTotals.unassigned)) < 0.01
+                      ? 'text-muted-foreground'
+                      : Number(plan.yearTotals.unassigned) > 0
+                        ? 'text-inflow'
+                        : 'text-outflow',
+                  )}
+                >
+                  {Math.abs(Number(plan.yearTotals.unassigned)) < 0.01
+                    ? '0'
+                    : formatCompact(plan.yearTotals.unassigned)}
+                </TableCell>
+              </TableRow>
+            </TableFooter>
+          )}
+        </Table>
+      </Card>
     </div>
   );
 };

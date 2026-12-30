@@ -1,11 +1,5 @@
-import {
-  addDecimal,
-  compareDecimal,
-  computePercentUsed,
-  mulDecimal,
-  subDecimal,
-} from '@mydas/core';
-import type { BudgetVsActualRow, CategoryBreakdownRow } from '@mydas/sdk';
+import { addDecimal, computePercentUsed } from '@mydas/core';
+import type { BudgetVsActualRow } from '@mydas/sdk';
 
 export interface PeriodSummary {
   totalBudgeted: string;
@@ -54,179 +48,54 @@ export function formatPeriodLabel(period: string): string {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  50 / 30 / 20 Budgeting Lens (pure read-only projection over ledger rows)  */
+/*  Annual Plan Helpers (Baseline + Exceptions & Fixed vs Variable grouping)  */
 /* -------------------------------------------------------------------------- */
 
-export type BudgetBucketKey = 'needs' | 'wants' | 'savings';
+export type ExpenseGroup = 'fixed' | 'variable';
 
-export type BucketMappingRule = Record<string, Exclude<BudgetBucketKey, 'savings'>>;
+export const FIXED_EXPENSE_CATEGORIES = new Set<string>([
+  'expenses:housing',
+  'expenses:insurance',
+  'expenses:utilities',
+  'expenses:subscriptions',
+  'expenses:debt',
+  'expenses:family',
+  'expenses:telecommunications',
+]);
 
-export interface FiftyThirtyTwentyBucket {
-  key: BudgetBucketKey;
-  label: string;
-  targetPercent: number;
-  targetAmount: string;
-  actualAmount: string;
-  /** Actual share of income (0–100+), or null when income <= 0. */
-  actualPercent: string | null;
-  /**
-   * Positive when healthy:
-   * - needs / wants: targetAmount - actualAmount (under cap)
-   * - savings:       actualAmount - targetAmount (ahead of goal)
-   */
-  variance: string;
-  /** Ratio of actualAmount vs targetAmount (for progress bars), or null when target <= 0. */
-  percentOfTarget: string | null;
-  isHealthy: boolean;
-  categories: CategoryBreakdownRow[];
+export function classifyExpenseGroup(category: string): ExpenseGroup {
+  const normalized = category.trim().toLowerCase();
+  if (FIXED_EXPENSE_CATEGORIES.has(normalized)) return 'fixed';
+  const parts = normalized.split(':');
+  if (parts.length > 2 && FIXED_EXPENSE_CATEGORIES.has(`${parts[0]}:${parts[1]}`)) {
+    return 'fixed';
+  }
+  return 'variable';
 }
 
-export interface FiftyThirtyTwentyReport {
-  period: string;
-  currency: string;
-  income: string;
-  totalExpenses: string;
-  buckets: [
-    FiftyThirtyTwentyBucket,
-    FiftyThirtyTwentyBucket,
-    FiftyThirtyTwentyBucket,
-  ];
-}
-
-export const DEFAULT_BUCKET_MAP: BucketMappingRule = {
-  'expenses:housing': 'needs',
-  'expenses:utilities': 'needs',
-  'expenses:groceries': 'needs',
-  'expenses:transport': 'needs',
-  'expenses:health': 'needs',
-  'expenses:insurance': 'needs',
-  'expenses:family': 'needs',
-  'expenses:debt': 'needs',
-
-  'expenses:food': 'wants',
-  'expenses:dining': 'wants',
-  'expenses:leisure': 'wants',
-  'expenses:shopping': 'wants',
-  'expenses:subscriptions': 'wants',
-  'expenses:travel': 'wants',
-  'expenses:social': 'wants',
-  'expenses:fitness': 'wants',
-  'expenses:education': 'wants',
-};
+const PLAN_MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const;
 
 /**
- * Classifies an expense account/prefix into "needs" or "wants".
- * Unmapped expenses:* categories default to "wants" so Needs + Wants + Savings
- * always reconciles exactly to Income.
+ * Infers a row's monthly baseline ("Default / Mo") from its 12 month values.
+ * If the most frequent non-zero amount appears in at least 6 months, it is
+ * returned as the recurring baseline; otherwise null (scheduled / lumpy row).
  */
-export function classifyExpenseCategory(
-  category: string,
-  customMap?: BucketMappingRule,
-): Exclude<BudgetBucketKey, 'savings'> {
-  const normalized = category.trim().toLowerCase();
-  if (customMap && customMap[normalized]) {
-    return customMap[normalized];
+export function inferMonthlyBaseline(months: Record<string, string>): string | null {
+  const counts = new Map<string, number>();
+  for (const m of PLAN_MONTHS) {
+    const raw = months[m] ?? '0.00';
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num === 0) continue;
+    const key = num.toFixed(2);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  if (DEFAULT_BUCKET_MAP[normalized]) {
-    return DEFAULT_BUCKET_MAP[normalized];
-  }
-  // Prefix fallback (e.g. "expenses:housing:rent" -> "expenses:housing")
-  const parts = normalized.split(':');
-  if (parts.length > 2) {
-    const prefix = `${parts[0]}:${parts[1]}`;
-    if (customMap && customMap[prefix]) return customMap[prefix];
-    if (DEFAULT_BUCKET_MAP[prefix]) return DEFAULT_BUCKET_MAP[prefix];
-  }
-  return 'wants';
-}
-
-export interface ComputeFiftyThirtyTwentyInput {
-  period: string;
-  currency: string;
-  income: string;
-  categories: CategoryBreakdownRow[];
-  customMap?: BucketMappingRule;
-}
-
-export function computeFiftyThirtyTwenty(
-  input: ComputeFiftyThirtyTwentyInput,
-): FiftyThirtyTwentyReport {
-  const income = addDecimal(input.income, '0', 2);
-  const hasPositiveIncome = compareDecimal(income, '0') > 0;
-
-  const needsCategories: CategoryBreakdownRow[] = [];
-  const wantsCategories: CategoryBreakdownRow[] = [];
-
-  let needsActual = '0.00';
-  let wantsActual = '0.00';
-
-  for (const row of input.categories) {
-    const bucket = classifyExpenseCategory(row.category, input.customMap);
-    if (bucket === 'needs') {
-      needsCategories.push(row);
-      needsActual = addDecimal(needsActual, row.amount, 2);
-    } else {
-      wantsCategories.push(row);
-      wantsActual = addDecimal(wantsActual, row.amount, 2);
+  let bestVal: string | null = null;
+  let bestCount = 0;
+  for (const [val, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestCount = count;
+      bestVal = val;
     }
   }
-
-  const totalExpenses = addDecimal(needsActual, wantsActual, 2);
-  const savingsActual = subDecimal(income, totalExpenses, 2);
-
-  const needsTarget = hasPositiveIncome ? mulDecimal(income, '0.50', 2) : '0.00';
-  const wantsTarget = hasPositiveIncome ? mulDecimal(income, '0.30', 2) : '0.00';
-  const savingsTarget = hasPositiveIncome ? mulDecimal(income, '0.20', 2) : '0.00';
-
-  const makeExpenseBucket = (
-    key: 'needs' | 'wants',
-    label: string,
-    targetPercent: number,
-    targetAmount: string,
-    actualAmount: string,
-    categories: CategoryBreakdownRow[],
-  ): FiftyThirtyTwentyBucket => {
-    const variance = subDecimal(targetAmount, actualAmount, 2);
-    return {
-      key,
-      label,
-      targetPercent,
-      targetAmount,
-      actualAmount,
-      actualPercent: hasPositiveIncome ? computePercentUsed(actualAmount, income) : null,
-      variance,
-      percentOfTarget: computePercentUsed(actualAmount, targetAmount),
-      isHealthy: compareDecimal(variance, '0') >= 0,
-      categories,
-    };
-  };
-
-  const savingsVariance = subDecimal(savingsActual, savingsTarget, 2);
-  const savingsBucket: FiftyThirtyTwentyBucket = {
-    key: 'savings',
-    label: 'Savings',
-    targetPercent: 20,
-    targetAmount: savingsTarget,
-    actualAmount: savingsActual,
-    actualPercent: hasPositiveIncome ? computePercentUsed(savingsActual, income) : null,
-    variance: savingsVariance,
-    percentOfTarget:
-      compareDecimal(savingsActual, '0') < 0
-        ? '0.0'
-        : computePercentUsed(savingsActual, savingsTarget),
-    isHealthy: compareDecimal(savingsVariance, '0') >= 0,
-    categories: [],
-  };
-
-  return {
-    period: input.period,
-    currency: input.currency,
-    income,
-    totalExpenses,
-    buckets: [
-      makeExpenseBucket('needs', 'Needs', 50, needsTarget, needsActual, needsCategories),
-      makeExpenseBucket('wants', 'Wants', 30, wantsTarget, wantsActual, wantsCategories),
-      savingsBucket,
-    ],
-  };
+  return bestCount >= 6 ? bestVal : null;
 }

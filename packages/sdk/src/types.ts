@@ -2,6 +2,17 @@ import type { AccountDefinition, AccountKind, LedgerEvent, NewLedgerEvent, Posti
 
 export type BudgetSection = 'income' | 'expenses' | 'savings';
 
+export interface BudgetGroupItem {
+  id: string;
+  label: string;
+}
+
+export interface BudgetGroupConfig {
+  incomeLabel: string;
+  savingsLabel: string;
+  expenseGroups: BudgetGroupItem[];
+}
+
 export type WriteCommand =
   | {
       kind: 'record_transaction';
@@ -51,6 +62,39 @@ export type WriteCommand =
       label: string;
       accountKind: AccountKind;
       currency: string;
+      institution?: string;
+      last4?: string;
+      creditLimit?: string;
+      statementDay?: string;
+      dueDay?: string;
+      apr?: string;
+      interestRate?: string;
+      goalAmount?: string;
+      notes?: string;
+      /** Optional opening balance (positive = cash balance for assets, or amount owed for credit cards). */
+      openingBalance?: string;
+      /** ISO-8601 date (YYYY-MM-DD) when the opening balance began. Defaults to today if omitted. */
+      openingBalanceDate?: string;
+    }
+  | {
+      kind: 'reconcile_account';
+      account: string;
+      targetBalance: string;
+      currency: string;
+      isLiability?: boolean;
+      effectiveDate?: string;
+    }
+  | {
+      kind: 'define_category';
+      category: string;
+      groupId?: string;
+      archived?: boolean;
+    }
+  | {
+      kind: 'save_budget_groups';
+      incomeLabel: string;
+      savingsLabel: string;
+      expenseGroups: BudgetGroupItem[];
     }
   | {
       kind: 'raw_event';
@@ -75,6 +119,7 @@ export interface LedgerEntryRow {
   effectiveDate: string;
   period: string;
   type: LedgerEvent['type'];
+  entryType: 'Income' | 'Expenses' | 'Savings' | 'Transfer';
   payee: string;
   narration: string;
   tags: string[];
@@ -83,8 +128,14 @@ export interface LedgerEntryRow {
   postings: Posting[];
   /** Primary display posting (first expense/income/savings posting, else first posting). */
   primaryAccount: string;
+  categoryLabel: string;
   primaryAmount: string;
   primaryCurrency: string;
+  /** Offset / payment account path and resolved friendly label. */
+  paymentAccount: string;
+  paymentAccountLabel: string;
+  /** Chronological running operating balance per currency (+income, -expenses, -savings). */
+  runningBalance: string;
 }
 
 export interface BudgetVsActualRow {
@@ -105,6 +156,7 @@ export interface BudgetVsActualRow {
 export interface AnnualBudgetRow {
   section: BudgetSection;
   category: string;
+  groupId?: string | null;
   currency: string;
   /** Map of '01'..'12' -> exact decimal string. */
   months: Record<string, string>;
@@ -114,6 +166,7 @@ export interface AnnualBudgetRow {
 export interface AnnualBudgetPlanResult {
   year: string;
   currency: string;
+  groupConfig: BudgetGroupConfig;
   rows: AnnualBudgetRow[];
   monthlyIncome: Record<string, string>;
   monthlyExpenses: Record<string, string>;

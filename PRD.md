@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): `mydas` — Ledger-First Personal Finance Platform
 
-**Status:** Draft (Rev 3) · **Platform:** Electron Desktop (`apps/desktop`) · **Data Model:** Single local-first, append-only `.jsonl` + disposable SQLite index · **Architecture:** Universal ledger kernel + pluggable mental-model modules · **Aesthetic:** Swiss Private Bank (`Newsreader` + `Commit Mono`)
+**Status:** Draft (Rev 3) · **Platform:** Electron Desktop (`apps/desktop`) · **Data Model:** Single local-first, append-only `.jsonl` + disposable SQLite index · **Architecture:** Universal ledger kernel + pluggable mental-model modules · **Design System:** See [DESIGN.md](./DESIGN.md)
 
 ## Changes in This Revision (Rev 3)
 
@@ -22,7 +22,7 @@ Yet underneath every worldview lies the same universally accepted primitive: **a
 * **Read-from / Apply-to contract:** Modules never own isolated silos of financial truth. They only (a) **read** projections/SQL views computed from the ledger and (b) **apply** validated, append-only events through the SDK. Deleting a module or changing mental models never loses data.
 * **Zero-I/O core:** Domain types, validation, ULIDs, and `decimal.js` math live in a pure TypeScript package (`packages/core`) so any host (Electron desktop, future CLI/TUI, mobile, sync) and any module reuse the exact same engine.
 * **Disposable read layer:** SQLite (`data/index.sqlite`) is strictly a rebuildable cache—deleting it never loses data, and rebuilding it from `ledger.jsonl` is deterministic.
-* **Calm editorial craft:** Warm archival surfaces, crisp hairline borders, **Newsreader** serif hierarchy, and **Commit Mono** tabular figures keep reviewing money deliberate rather than anxious.
+* **Calm, legible craft:** Neutral, distraction-free surfaces, crisp hairline borders, clear visual hierarchy, and `tabular-nums` monospace alignment for every monetary figure (see [DESIGN.md](./DESIGN.md)).
 
 ---
 
@@ -176,13 +176,7 @@ mydas/
 
 ## 7. Design System & Typography
 
-| Element | Specification |
-| --- | --- |
-| **Serif (Structure)** | `Newsreader` (400–500) for page titles, section headers, and KPI labels |
-| **Mono (Data)** | `Commit Mono` with `tabular-nums` for balances, table rows, dates, account paths, and ULIDs |
-| **Canvas / Surface** | Warm archival paper (`#F9F8F6`) / Pure white cards (`#FFFFFF`) |
-| **Borders** | Crisp hairlines (`#E6E3DC`) — no heavy drop shadows |
-| **Semantic Accents** | Muted forest green (`#1F5F4B`) for inflows/under-budget · Deep oxblood (`#8C2D2D`) for outflows/over-budget |
+The UI design system is decoupled from the product requirements and documented in [DESIGN.md](./DESIGN.md). `apps/desktop` uses **Tailwind CSS v4** and **shadcn/ui** (standard Neutral theme) with `lucide-react` icons so themes can be swapped via CSS variables without touching any ledger or module logic.
 
 ---
 

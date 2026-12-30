@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import { MydasStore } from '@mydas/store';
 import { MydasSdk, type ViewName, type ViewQueryParams, type WriteCommand } from '@mydas/sdk';
 
@@ -51,6 +51,28 @@ function registerIpcHandlers(): void {
     if (!sdk) throw new Error('Ledger SDK not initialized.');
     return sdk.rebuildIndex();
   });
+
+  ipcMain.handle('mydas:window:minimize', () => {
+    mainWindow?.minimize();
+  });
+
+  ipcMain.handle('mydas:window:toggleMaximize', () => {
+    if (!mainWindow) return false;
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return false;
+    }
+    mainWindow.maximize();
+    return true;
+  });
+
+  ipcMain.handle('mydas:window:close', () => {
+    mainWindow?.close();
+  });
+
+  ipcMain.handle('mydas:window:isMaximized', () => {
+    return mainWindow?.isMaximized() ?? false;
+  });
 }
 
 function createWindow(): void {
@@ -59,7 +81,9 @@ function createWindow(): void {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#F9F8F6',
+    frame: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#101113',
     title: 'mydas',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
@@ -67,6 +91,14 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('mydas:window:maximized', true);
+  });
+
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('mydas:window:maximized', false);
   });
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -82,6 +114,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
   initLedger();
   registerIpcHandlers();
   createWindow();
