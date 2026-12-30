@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { List, Plus, X } from 'lucide-react';
-import { findCurrencyImbalances, isValidDecimalString, type Posting } from '@mydas/core';
+import { ChevronRight, List } from 'lucide-react';
+import { subDecimal, toDecimal, type Posting } from '@mydas/core';
 import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
-import type { AccountDefinition, AnnualBudgetPlanResult, EntrySuggestion } from '@mydas/sdk';
+import type {
+  AccountDefinition,
+  AnnualBudgetPlanResult,
+  EntrySuggestion,
+  FundSummaryRow,
+} from '@mydas/sdk';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import {
@@ -47,7 +52,7 @@ const DEFAULT_CATEGORIES: Record<'expenses' | 'income' | 'savings', string[]> = 
     'Utilities',
   ],
   income: ['Bonus', 'Freelance', 'Salary'],
-  savings: ['Emergency', 'Investments', 'Sinking Fund'],
+  savings: ['Emergency', 'Investments', 'General Fund'],
 };
 
 function todayIso(): string {
@@ -67,23 +72,27 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [payee, setPayee] = useState('');
   const [narration, setNarration] = useState('');
   const [tagsText, setTagsText] = useState('');
-  const [splitMode, setSplitMode] = useState(false);
 
   const [accounts, setAccounts] = useState<AccountDefinition[]>([]);
+  const [funds, setFunds] = useState<FundSummaryRow[]>([]);
+  const [expenseSource, setExpenseSource] = useState<'budget' | 'fund'>('budget');
+  const [selectedFund, setSelectedFund] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [owedEnabled, setOwedEnabled] = useState(false);
+  const [myShare, setMyShare] = useState('');
+  const [owedBy, setOwedBy] = useState('');
   const [ledgerCategories, setLedgerCategories] = useState<
     Record<'expenses' | 'income' | 'savings', string[]>
   >({ expenses: [], income: [], savings: [] });
-  const [entryType, setEntryType] = useState<'expenses' | 'income' | 'savings'>('expenses');
+  const [entryType, setEntryType] = useState<'expenses' | 'income' | 'savings' | 'transfer'>(
+    'expenses',
+  );
   const [categoryName, setCategoryName] = useState('');
   const [customCategoryMode, setCustomCategoryMode] = useState(false);
   const [offsetAccount, setOffsetAccount] = useState('assets:checking');
+  const [transferToAccount, setTransferToAccount] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency);
-
-  const [postings, setPostings] = useState<Posting[]>([
-    { account: 'expenses:food', amount: '', currency: defaultCurrency },
-    { account: 'assets:checking', amount: '', currency: defaultCurrency },
-  ]);
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -99,6 +108,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const completeSeqRef = useRef(0);
 
   const categoryOptions = useMemo(() => {
+    if (entryType === 'transfer') return [];
     const merged = new Set<string>([
       ...DEFAULT_CATEGORIES[entryType],
       ...ledgerCategories[entryType],
@@ -154,7 +164,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setDate(today);
     setEffectiveDate(today);
     setEffectiveTouched(false);
-    setSplitMode(false);
     setEntryType('expenses');
     setCategoryName('');
     setCustomCategoryMode(false);
@@ -165,20 +174,29 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setAccountTouched(false);
     setSuggestion(null);
     setPayeeOptions([]);
+    setExpenseSource('budget');
+    setMoreOpen(false);
+    setOwedEnabled(false);
+    setMyShare('');
+    setOwedBy('');
     setCurrency(defaultCurrency);
-    setPostings([
-      { account: 'expenses:food', amount: '', currency: defaultCurrency },
-      { account: 'assets:checking', amount: '', currency: defaultCurrency },
-    ]);
     const load = async () => {
-      const [accRes, planRes] = await Promise.all([
+      const [accRes, planRes, fundsRes] = await Promise.all([
         mydas.queryView<AccountDefinition>('v_accounts'),
         mydas.queryView<AnnualBudgetPlanResult>('v_annual_budget_plan', {
           year: today.slice(0, 4),
           currency: defaultCurrency,
         }),
+        mydas.queryView<FundSummaryRow>('v_funds'),
       ]);
       if (!active) return;
+
+      setFunds(fundsRes.rows);
+      if (fundsRes.rows.length > 0) {
+        setSelectedFund((prev) =>
+          prev && fundsRes.rows.some((f) => f.fund === prev) ? prev : fundsRes.rows[0].fund,
+        );
+      }
 
       const plan = planRes.rows[0];
       if (plan) {
@@ -200,11 +218,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
         setAccounts(accRes.rows);
         setOffsetAccount(accRes.rows[0].account);
         setCurrency(accRes.rows[0].currency);
-        setPostings((prev) =>
-          prev.map((p, i) =>
-            i === 1 ? { ...p, account: accRes.rows[0].account, currency: accRes.rows[0].currency } : p,
-          ),
-        );
       }
     };
     void load();
@@ -230,7 +243,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   }, [open, payee]);
 
   useEffect(() => {
-    if (!open || splitMode) {
+    if (!open) {
       setSuggestion(null);
       return;
     }
@@ -304,7 +317,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [
     open,
-    splitMode,
     payee,
     amount,
     offsetAccount,
@@ -320,7 +332,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   ]);
 
   const showRankedPills =
-    !splitMode &&
     suggestion !== null &&
     suggestion.confidence < 0.85 &&
     (suggestion.source === 'classifier'
@@ -330,10 +341,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const handleDateChange = (nextDate: string) => {
     setDate(nextDate);
     if (!effectiveTouched) setEffectiveDate(nextDate);
-  };
-
-  const handlePostingChange = (idx: number, field: keyof Posting, value: string) => {
-    setPostings((prev) => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -346,66 +353,118 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       .filter(Boolean);
 
     let finalPostings: Posting[];
-    if (splitMode) {
-      finalPostings = postings
-        .map((p) => ({
-          account: p.account.trim(),
-          amount: p.amount.trim(),
-          currency: p.currency.trim().toUpperCase(),
-        }))
-        .filter((p) => p.account.length > 0 && p.amount.length > 0);
-      if (finalPostings.length === 0) {
-        setError('Add at least one posting with an account and exact amount.');
-        return;
-      }
-      if (
-        finalPostings.length >= 2 &&
-        finalPostings.every((p) => isValidDecimalString(p.amount))
-      ) {
-        const imbalances = findCurrencyImbalances(finalPostings);
-        if (imbalances.length > 0) {
-          setError(
-            `Split postings must balance to 0.00 per currency (${imbalances
-              .map((i) => `${i.currency}: ${i.residual}`)
-              .join(', ')}).`,
-          );
-          return;
-        }
-      }
-    } else {
+    {
       const cleanAmt = amount.trim();
       if (!/^\d+(?:\.\d+)?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
         setError('Enter a valid positive decimal amount (e.g. 24.50).');
         return;
       }
-      if (!categoryName.trim()) {
-        setError('Select or enter a category.');
-        return;
+
+      if (entryType === 'transfer') {
+        const fromAcc = offsetAccount.trim();
+        const toAcc = transferToAccount.trim();
+        if (!fromAcc || !toAcc) {
+          setError('Select both From and To accounts for a transfer.');
+          return;
+        }
+        if (fromAcc === toAcc) {
+          setError('From and To accounts must be different.');
+          return;
+        }
+        finalPostings = [
+          { account: toAcc, amount: cleanAmt, currency },
+          { account: fromAcc, amount: `-${cleanAmt}`, currency },
+        ];
+      } else {
+        if (!categoryName.trim()) {
+          setError('Select or enter a category.');
+          return;
+        }
+        const rawCat = categoryName.trim().toLowerCase().replace(/\s+/g, '-');
+        const fullCategory = rawCat.includes(':') ? rawCat : `${entryType}:${rawCat}`;
+        const isIncome = entryType === 'income' || fullCategory.startsWith('income:');
+
+        if (!isIncome && entryType === 'expenses' && owedEnabled) {
+          const cleanShare = myShare.trim() || '0';
+          if (!/^\d+(?:\.\d+)?$/.test(cleanShare)) {
+            setError('Enter a valid non-negative decimal for My Share (e.g. 50.00).');
+            return;
+          }
+          const totalDec = toDecimal(cleanAmt);
+          const shareDec = toDecimal(cleanShare);
+          if (shareDec.gt(totalDec)) {
+            setError('My Share cannot exceed the total amount paid.');
+            return;
+          }
+          const owedAmt = subDecimal(cleanAmt, cleanShare, 2);
+          if (Number(owedAmt) <= 0) {
+            setError('Leave Owed to me off when you paid 100% of your own share.');
+            return;
+          }
+          const owedSlug =
+            owedBy
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '') || 'others';
+
+          finalPostings = [];
+          if (shareDec.gt(0)) {
+            finalPostings.push({ account: fullCategory, amount: shareDec.toFixed(2), currency });
+          }
+          finalPostings.push({
+            account: `assets:receivable:${owedSlug}`,
+            amount: owedAmt,
+            currency,
+          });
+          finalPostings.push({
+            account: offsetAccount.trim(),
+            amount: `-${totalDec.toFixed(2)}`,
+            currency,
+          });
+        } else {
+          finalPostings = isIncome
+            ? [
+                { account: fullCategory, amount: `-${cleanAmt}`, currency },
+                { account: offsetAccount.trim(), amount: cleanAmt, currency },
+              ]
+            : [
+                { account: fullCategory, amount: cleanAmt, currency },
+                { account: offsetAccount.trim(), amount: `-${cleanAmt}`, currency },
+              ];
+        }
       }
-      const rawCat = categoryName.trim().toLowerCase().replace(/\s+/g, '-');
-      const fullCategory = rawCat.includes(':') ? rawCat : `${entryType}:${rawCat}`;
-      const isIncome = entryType === 'income' || fullCategory.startsWith('income:');
-      finalPostings = isIncome
-        ? [
-            { account: fullCategory, amount: `-${cleanAmt}`, currency },
-            { account: offsetAccount.trim(), amount: cleanAmt, currency },
-          ]
-        : [
-            { account: fullCategory, amount: cleanAmt, currency },
-            { account: offsetAccount.trim(), amount: `-${cleanAmt}`, currency },
-          ];
     }
 
     setSaving(true);
     try {
+      const isFundDraw =
+        entryType === 'expenses' && expenseSource === 'fund' && Boolean(selectedFund);
+      const nextTags = [...tags];
+      if (isFundDraw && !nextTags.includes('fund-draw')) nextTags.push('fund-draw');
+      if (entryType === 'expenses' && owedEnabled && !nextTags.includes('receivable')) {
+        nextTags.push('receivable');
+      }
+      if (entryType === 'transfer') {
+        if (!nextTags.includes('transfer')) nextTags.push('transfer');
+        const toLower = transferToAccount.trim().toLowerCase();
+        const targetAcc = accounts.find((a) => a.account.toLowerCase() === toLower);
+        if (
+          (targetAcc?.kind === 'credit_card' || toLower.startsWith('liabilities:')) &&
+          !nextTags.includes('card-payment')
+        ) {
+          nextTags.push('card-payment');
+        }
+      }
       const result = await mydas.write({
         kind: 'record_transaction',
         date,
         effectiveDate,
         payee: payee.trim() || undefined,
         narration: narration.trim() || undefined,
-        tags,
+        tags: nextTags,
         postings: finalPostings,
+        meta: isFundDraw ? { fund: selectedFund } : undefined,
       });
       if (!result.ok) {
         setError(result.error);
@@ -477,59 +536,33 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 currency={currency}
                 placeholder="Merchant or counterparty (Tab accepts ghost match)"
                 onAcceptOption={(opt) => {
-                  if (!splitMode) {
-                    setCategoryTouched(true);
-                    const lower = opt.category.trim().toLowerCase();
-                    if (lower.startsWith('income:')) setEntryType('income');
-                    else if (lower.startsWith('savings:') || lower.startsWith('funds:')) {
-                      setEntryType('savings');
-                    } else setEntryType('expenses');
-                    setCustomCategoryMode(false);
-                    setCategoryName(formatCategoryLabel(opt.category));
-                    if (
-                      !amountTouched &&
-                      (!amount.trim() || amountAutoFilled) &&
-                      opt.avgAmount > 0
-                    ) {
-                      setAmount(opt.avgAmount.toFixed(2));
-                      setAmountAutoFilled(true);
-                    }
-                    if (!accountTouched && opt.account) {
-                      const matched = accounts.find(
-                        (a) => a.account.toLowerCase() === opt.account!.toLowerCase(),
-                      );
-                      if (matched) {
-                        setOffsetAccount(matched.account);
-                        setCurrency(matched.currency);
-                      }
-                    }
-                    if (!tagsTouched && !tagsText.trim() && opt.tags && opt.tags.length > 0) {
-                      setTagsText(opt.tags.join(', '));
-                    }
-                  } else {
-                    const fmtAmt = opt.avgAmount > 0 ? opt.avgAmount.toFixed(2) : '';
-                    const isIncome = opt.category.trim().toLowerCase().startsWith('income:');
-                    setPostings((prev) =>
-                      prev.map((p, i) => {
-                        if (i === 0) {
-                          const nextAmt =
-                            !p.amount.trim() && fmtAmt
-                              ? isIncome
-                                ? `-${fmtAmt}`
-                                : fmtAmt
-                              : p.amount;
-                          return { ...p, account: opt.category, amount: nextAmt };
-                        }
-                        if (i === 1 && !p.amount.trim() && fmtAmt) {
-                          return {
-                            ...p,
-                            account: opt.account || p.account,
-                            amount: isIncome ? fmtAmt : `-${fmtAmt}`,
-                          };
-                        }
-                        return p;
-                      }),
+                  setCategoryTouched(true);
+                  const lower = opt.category.trim().toLowerCase();
+                  if (lower.startsWith('income:')) setEntryType('income');
+                  else if (lower.startsWith('savings:') || lower.startsWith('funds:')) {
+                    setEntryType('savings');
+                  } else setEntryType('expenses');
+                  setCustomCategoryMode(false);
+                  setCategoryName(formatCategoryLabel(opt.category));
+                  if (
+                    !amountTouched &&
+                    (!amount.trim() || amountAutoFilled) &&
+                    opt.avgAmount > 0
+                  ) {
+                    setAmount(opt.avgAmount.toFixed(2));
+                    setAmountAutoFilled(true);
+                  }
+                  if (!accountTouched && opt.account) {
+                    const matched = accounts.find(
+                      (a) => a.account.toLowerCase() === opt.account!.toLowerCase(),
                     );
+                    if (matched) {
+                      setOffsetAccount(matched.account);
+                      setCurrency(matched.currency);
+                    }
+                  }
+                  if (!tagsTouched && !tagsText.trim() && opt.tags && opt.tags.length > 0) {
+                    setTagsText(opt.tags.join(', '));
                   }
                 }}
                 onKeyDown={(e) => {
@@ -565,15 +598,24 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
             <option value="funds:sinking" />
           </datalist>
 
-          {!splitMode ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">Type</label>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground">Type</label>
                 <Select
                   value={entryType}
                   onValueChange={(v) => {
-                    const nextType = v as 'expenses' | 'income' | 'savings';
+                    const nextType = v as 'expenses' | 'income' | 'savings' | 'transfer';
                     setEntryType(nextType);
+                    if (nextType === 'transfer') {
+                      if (!transferToAccount) {
+                        const fallback =
+                          accounts.find((a) => a.account !== offsetAccount)?.account ??
+                          funds[0]?.fund ??
+                          '';
+                        setTransferToAccount(fallback);
+                      }
+                      return;
+                    }
                     if (!customCategoryMode) {
                       const nextSet = new Set([
                         ...DEFAULT_CATEGORIES[nextType],
@@ -592,10 +634,46 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                     <SelectItem value="expenses">Expense</SelectItem>
                     <SelectItem value="income">Income</SelectItem>
                     <SelectItem value="savings">Savings</SelectItem>
+                    <SelectItem value="transfer">Transfer / Pay Card</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
+              {entryType === 'transfer' ? (
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    To Account / Fund
+                  </label>
+                  <Select value={transferToAccount} onValueChange={setTransferToAccount}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select destination" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {accounts
+                        .filter((a) => a.account !== offsetAccount)
+                        .map((acc) => (
+                          <SelectItem key={acc.account} value={acc.account}>
+                            {acc.label} · {acc.currency}
+                          </SelectItem>
+                        ))}
+                      {funds.length > 0 && (
+                        <>
+                          <div className="my-1 border-t border-border px-2 pt-1.5 pb-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Funds
+                          </div>
+                          {funds
+                            .filter((f) => f.fund !== offsetAccount)
+                            .map((f) => (
+                              <SelectItem key={f.fund} value={f.fund}>
+                                {formatCategoryLabel(f.fund)} · {f.currency}
+                              </SelectItem>
+                            ))}
+                        </>
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-cat">
@@ -728,10 +806,11 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-muted-foreground">
-                  Account / Payment Method
+                  {entryType === 'transfer' ? 'From Account' : 'Account / Payment Method'}
                 </label>
                 <Select
                   value={offsetAccount}
@@ -794,132 +873,195 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 </Select>
               </div>
             </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Postings (exact decimal strings)
+
+          {/* Collapsible More Options (Fund, Owed to me, Narration, Tags) */}
+          <div className="border-t border-border/60 pt-2.5">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((o) => !o)}
+              className="flex w-full items-center justify-between rounded-[var(--radius-control)] px-1 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ChevronRight
+                  className={`h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] ${
+                    moreOpen ? 'rotate-90' : ''
+                  }`}
+                />
+                More options
+                <span className="font-normal text-muted-foreground/70">
+                  (Fund, Owed to me, Notes)
                 </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    setPostings((prev) => [
-                      ...prev,
-                      { account: 'expenses:', amount: '', currency: defaultCurrency },
-                    ])
-                  }
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add line
-                </Button>
-              </div>
-              {postings.map((p, idx) => (
-                <div key={idx} className="grid grid-cols-[1.5fr_0.9fr_0.65fr_auto] gap-2">
-                  <Input
-                    list="mydas-accounts"
-                    className="font-mono"
-                    placeholder="expenses:food"
-                    value={p.account}
-                    onChange={(e) => handlePostingChange(idx, 'account', e.target.value)}
-                  />
-                  <Input
-                    className="font-mono tabular-nums"
-                    placeholder="-12.50"
-                    value={p.amount}
-                    onChange={(e) => handlePostingChange(idx, 'amount', e.target.value)}
-                  />
-                  <Select
-                    value={p.currency}
-                    onValueChange={(v) => handlePostingChange(idx, 'currency', v)}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COMMON_CURRENCIES.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {c}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={postings.length <= 1}
-                    onClick={() => setPostings((prev) => prev.filter((_, i) => i !== idx))}
-                  >
-                    <X className="h-3.5 w-3.5 text-outflow" />
-                  </Button>
-                </div>
-              ))}
-              {(() => {
-                const validSplit = postings.filter(
-                  (p) => p.account.trim().length > 0 && isValidDecimalString(p.amount.trim()),
-                );
-                const splitImbalances =
-                  validSplit.length >= 2
-                    ? findCurrencyImbalances(
-                        validSplit.map((p) => ({
-                          account: p.account.trim(),
-                          amount: p.amount.trim(),
-                          currency: p.currency.trim().toUpperCase(),
-                        })),
-                      )
-                    : [];
-                if (splitImbalances.length === 0) return null;
-                return (
-                  <div className="rounded-md border border-caution/30 bg-caution-subtle px-3 py-1.5 font-mono text-[11px] text-caution">
-                    Out of balance:{' '}
-                    {splitImbalances.map((i) => `${i.currency} ${i.residual}`).join(' · ')}
+              </span>
+              {(expenseSource === 'fund' || owedEnabled || narration.trim() || tagsText.trim()) && (
+                <span className="rounded-full bg-accent-subtle px-2 py-0.5 font-mono text-[10px] text-accent">
+                  {[
+                    expenseSource === 'fund' ? 'Fund' : null,
+                    owedEnabled ? 'Owed' : null,
+                    narration.trim() || tagsText.trim() ? 'Notes' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              )}
+            </button>
+
+            {moreOpen && (
+              <div className="mt-2.5 space-y-3 rounded-[var(--radius)] border border-border/70 bg-card-elevated/50 p-3">
+                {entryType === 'expenses' && funds.length > 0 && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Paid From
+                      </label>
+                      <div className="inline-flex h-8 w-full items-center rounded-[var(--radius-control)] border border-border bg-card p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setExpenseSource('budget')}
+                          className={`flex-1 rounded-[calc(var(--radius-control)-2px)] py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                            expenseSource === 'budget'
+                              ? 'bg-accent text-accent-foreground'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          Budget
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExpenseSource('fund')}
+                          className={`flex-1 rounded-[calc(var(--radius-control)-2px)] py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                            expenseSource === 'fund'
+                              ? 'bg-accent text-accent-foreground'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          Fund
+                        </button>
+                      </div>
+                    </div>
+
+                    {expenseSource === 'fund' && (
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">
+                          Draw From Fund
+                        </label>
+                        <Select value={selectedFund} onValueChange={setSelectedFund}>
+                          <SelectTrigger className="bg-card">
+                            <SelectValue placeholder="Choose fund" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {funds.map((f) => (
+                              <SelectItem key={`${f.fund}-${f.currency}`} value={f.fund}>
+                                {f.label} · {f.balance} {f.currency}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
                   </div>
-                );
-              })()}
-            </div>
-          )}
+                )}
 
-          <div className="grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
-            <div className="col-span-2 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-narration">
-                Narration
-              </label>
-              <Input
-                id="qe-narration"
-                placeholder="Optional memo"
-                value={narration}
-                onChange={(e) => setNarration(e.target.value)}
-              />
-            </div>
+                {entryType === 'expenses' && (
+                  <div className="space-y-2 border-t border-border/50 pt-2.5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={owedEnabled}
+                        onChange={(e) => setOwedEnabled(e.target.checked)}
+                      />
+                      Someone owes me part of this
+                    </label>
 
-            <div className="col-span-2 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-tags">
-                Tags (comma-separated)
-              </label>
-              <Input
-                id="qe-tags"
-                className="font-mono"
-                placeholder="coffee, work, recurring"
-                value={tagsText}
-                onChange={(e) => {
-                  setTagsTouched(true);
-                  setTagsText(e.target.value);
-                }}
-              />
-            </div>
+                    {owedEnabled && (
+                      <div className="grid grid-cols-2 gap-3 pt-1">
+                        <div className="space-y-1">
+                          <label
+                            className="text-xs font-medium text-muted-foreground"
+                            htmlFor="qe-my-share"
+                          >
+                            My Share ({currency})
+                          </label>
+                          <Input
+                            id="qe-my-share"
+                            inputMode="decimal"
+                            className="bg-card font-mono tabular-nums"
+                            placeholder="50.00"
+                            value={myShare}
+                            onChange={(e) => setMyShare(e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            className="text-xs font-medium text-muted-foreground"
+                            htmlFor="qe-owed-by"
+                          >
+                            Owed By (optional)
+                          </label>
+                          <Input
+                            id="qe-owed-by"
+                            className="bg-card"
+                            placeholder="e.g. Alex, Friends"
+                            value={owedBy}
+                            onChange={(e) => setOwedBy(e.target.value)}
+                          />
+                        </div>
+                        {amount.trim() &&
+                          /^\d+(?:\.\d+)?$/.test(amount.trim()) &&
+                          /^\d+(?:\.\d+)?$/.test(myShare.trim() || '0') &&
+                          Number(myShare.trim() || '0') <= Number(amount.trim()) && (
+                            <div className="col-span-2 font-mono text-[11px] text-muted-foreground">
+                              Will record{' '}
+                              <span className="font-medium text-foreground">
+                                {subDecimal(amount.trim(), myShare.trim() || '0', 2)} {currency}
+                              </span>{' '}
+                              owed by {owedBy.trim() || 'Others'} (only{' '}
+                              {(myShare.trim() || '0.00')} hits your budget).
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3 border-t border-border/50 pt-2.5">
+                  <div className="col-span-2 space-y-1">
+                    <label
+                      className="text-xs font-medium text-muted-foreground"
+                      htmlFor="qe-narration"
+                    >
+                      Narration
+                    </label>
+                    <Input
+                      id="qe-narration"
+                      className="bg-card"
+                      placeholder="Optional memo"
+                      value={narration}
+                      onChange={(e) => setNarration(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="col-span-2 space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-tags">
+                      Tags (comma-separated)
+                    </label>
+                    <Input
+                      id="qe-tags"
+                      className="bg-card font-mono"
+                      placeholder="coffee, work, recurring"
+                      value={tagsText}
+                      onChange={(e) => {
+                        setTagsTouched(true);
+                        setTagsText(e.target.value);
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setSplitMode((s) => !s)}
-            >
-              {splitMode ? 'Use simple entry' : 'Split postings'}
-            </Button>
-            <div className="flex gap-2">
+            <div className="flex w-full justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
