@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
+  Bell,
+  CalendarRange,
+  X,
 } from 'lucide-react';
 import { formatPeriodLabel, shiftPeriod } from '@mydas/module-planning';
 import { COMMON_CURRENCIES } from '@mydas/module-tracking';
@@ -15,8 +16,8 @@ import type {
   DashboardKpis,
   LedgerEntryRow,
   MonthlyCashflowRow,
+  StatementRecord,
 } from '@mydas/sdk';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import {
   Select,
@@ -28,6 +29,10 @@ import {
 import { cn, formatCategoryLabel } from '@/lib/utils';
 import { mydas, peekCachedView } from '../api';
 import { CashflowChart, SpendingDonutChart } from '../components/Charts';
+import {
+  DashboardCalendarView,
+  SwipeViewToggle,
+} from '../components/DashboardCalendarView';
 import { BrandLogo } from '../components/PaymentCard';
 import { resolveCardNetwork, resolvePaymentBrand } from '@/lib/payment-brands';
 
@@ -38,7 +43,123 @@ interface DashboardViewProps {
   onChangeCurrency: (c: string) => void;
   refreshToken: number;
   onOpenQuickEntry: () => void;
-  onNavigate: (tab: 'dashboard' | 'tracking' | 'budgeting' | 'settings') => void;
+  onNavigate: (tab: 'dashboard' | 'tracking' | 'budgeting' | 'wallet' | 'settings') => void;
+}
+
+type TimeframePreset =
+  | 'this_month'
+  | 'last_month'
+  | 'last_3m'
+  | 'last_6m'
+  | 'ytd'
+  | 'this_year'
+  | 'last_year'
+  | 'all_time';
+
+const TIMEFRAME_PRESETS: Array<{ value: TimeframePreset; label: string }> = [
+  { value: 'this_month', label: 'This Month' },
+  { value: 'last_month', label: 'Last Month' },
+  { value: 'last_3m', label: 'Last 3 Months' },
+  { value: 'last_6m', label: 'Last 6 Months' },
+  { value: 'ytd', label: 'Year to Date' },
+  { value: 'this_year', label: 'This Year' },
+  { value: 'last_year', label: 'Last Year' },
+  { value: 'all_time', label: 'All Time' },
+];
+
+interface ResolvedTimeframe {
+  queryParams: { period?: string; startPeriod?: string; endPeriod?: string };
+  label: string;
+  shortLabel: string;
+  cashflowParams: { startPeriod?: string; endPeriod?: string };
+}
+
+function resolveTimeframe(timeframe: string, basePeriod: string): ResolvedTimeframe {
+  const year = basePeriod.slice(0, 4);
+  const prevYear = String(Number(year) - 1);
+
+  switch (timeframe) {
+    case 'this_month':
+      return {
+        queryParams: { period: basePeriod },
+        label: `This Month · ${formatPeriodLabel(basePeriod)}`,
+        shortLabel: formatPeriodLabel(basePeriod),
+        cashflowParams: { startPeriod: shiftPeriod(basePeriod, -5), endPeriod: basePeriod },
+      };
+    case 'last_month': {
+      const m = shiftPeriod(basePeriod, -1);
+      return {
+        queryParams: { period: m },
+        label: `Last Month · ${formatPeriodLabel(m)}`,
+        shortLabel: formatPeriodLabel(m),
+        cashflowParams: { startPeriod: shiftPeriod(m, -5), endPeriod: m },
+      };
+    }
+    case 'last_3m': {
+      const start = shiftPeriod(basePeriod, -2);
+      return {
+        queryParams: { startPeriod: start, endPeriod: basePeriod },
+        label: `Last 3 Months · ${start} – ${basePeriod}`,
+        shortLabel: 'Last 3 Months',
+        cashflowParams: { startPeriod: shiftPeriod(basePeriod, -5), endPeriod: basePeriod },
+      };
+    }
+    case 'last_6m': {
+      const start = shiftPeriod(basePeriod, -5);
+      return {
+        queryParams: { startPeriod: start, endPeriod: basePeriod },
+        label: `Last 6 Months · ${start} – ${basePeriod}`,
+        shortLabel: 'Last 6 Months',
+        cashflowParams: { startPeriod: start, endPeriod: basePeriod },
+      };
+    }
+    case 'ytd': {
+      const start = `${year}-01`;
+      return {
+        queryParams: { startPeriod: start, endPeriod: basePeriod },
+        label: `Year to Date · ${start} – ${basePeriod}`,
+        shortLabel: 'Year to Date',
+        cashflowParams: { startPeriod: start, endPeriod: basePeriod },
+      };
+    }
+    case 'this_year': {
+      const start = `${year}-01`;
+      const end = `${year}-12`;
+      return {
+        queryParams: { startPeriod: start, endPeriod: end },
+        label: `This Year · ${year}`,
+        shortLabel: year,
+        cashflowParams: { startPeriod: start, endPeriod: end },
+      };
+    }
+    case 'last_year': {
+      const start = `${prevYear}-01`;
+      const end = `${prevYear}-12`;
+      return {
+        queryParams: { startPeriod: start, endPeriod: end },
+        label: `Last Year · ${prevYear}`,
+        shortLabel: prevYear,
+        cashflowParams: { startPeriod: start, endPeriod: end },
+      };
+    }
+    case 'all_time':
+      return {
+        queryParams: { startPeriod: '0000-01', endPeriod: '9999-12' },
+        label: 'All Time',
+        shortLabel: 'All Time',
+        cashflowParams: {},
+      };
+    default: {
+      // Specific month YYYY-MM
+      const target = timeframe.startsWith('month:') ? timeframe.slice(6) : basePeriod;
+      return {
+        queryParams: { period: target },
+        label: formatPeriodLabel(target),
+        shortLabel: formatPeriodLabel(target),
+        cashflowParams: { startPeriod: shiftPeriod(target, -5), endPeriod: target },
+      };
+    }
+  }
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -47,24 +168,97 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   currency,
   onChangeCurrency,
   refreshToken,
+  onOpenQuickEntry,
   onNavigate,
 }) => {
+  const [timeframe, setTimeframe] = useState<string>('this_month');
+  const [viewMode, setViewMode] = useState<'bento' | 'calendar'>('bento');
+  const [displayedMode, setDisplayedMode] = useState<'bento' | 'calendar'>('bento');
+  const [swapPhase, setSwapPhase] = useState<'idle' | 'out' | 'in'>('idle');
+  const [swapDir, setSwapDir] = useState<'forward' | 'back'>('forward');
+  const [availablePeriods, setAvailablePeriods] = useState<string[]>(
+    () => peekCachedView<string>('v_periods')?.rows ?? [],
+  );
+
+  // Smooth directional flip/fade transition matching the swipe toggle
+  const switchViewMode = (next: 'bento' | 'calendar') => {
+    if (next === viewMode) return;
+    setSwapDir(next === 'calendar' ? 'forward' : 'back');
+    setViewMode(next);
+    setSwapPhase('out');
+  };
+
+  useEffect(() => {
+    if (swapPhase !== 'out') return;
+    const t = window.setTimeout(() => {
+      setDisplayedMode(viewMode);
+      setSwapPhase('in');
+    }, 185);
+    return () => window.clearTimeout(t);
+  }, [swapPhase, viewMode]);
+
+  useEffect(() => {
+    if (swapPhase !== 'in') return;
+    const t = window.setTimeout(() => {
+      setSwapPhase('idle');
+    }, 330);
+    return () => window.clearTimeout(t);
+  }, [swapPhase]);
+
+  // Flip between Bento Overview and Calendar View with the `C` key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        switchViewMode(viewMode === 'bento' ? 'calendar' : 'bento');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewMode]);
+
+  const resolved = useMemo(() => resolveTimeframe(timeframe, period), [timeframe, period]);
+
   const [kpi, setKpi] = useState<DashboardKpis | null>(
-    () => peekCachedView<DashboardKpis>('v_dashboard_kpis', { period, currency })?.rows[0] ?? null,
+    () =>
+      peekCachedView<DashboardKpis>('v_dashboard_kpis', {
+        ...resolved.queryParams,
+        currency,
+      })?.rows[0] ?? null,
   );
   const [cashflow, setCashflow] = useState<MonthlyCashflowRow[]>(
-    () => peekCachedView<MonthlyCashflowRow>('v_monthly_cashflow', { currency })?.rows ?? [],
+    () =>
+      peekCachedView<MonthlyCashflowRow>('v_monthly_cashflow', {
+        ...resolved.cashflowParams,
+        currency,
+      })?.rows ?? [],
   );
   const [categories, setCategories] = useState<CategoryBreakdownRow[]>(
     () =>
-      peekCachedView<CategoryBreakdownRow>('v_category_breakdown', { period, currency })?.rows ??
-      [],
+      peekCachedView<CategoryBreakdownRow>('v_category_breakdown', {
+        ...resolved.queryParams,
+        currency,
+      })?.rows ?? [],
   );
   const [budgets, setBudgets] = useState<BudgetVsActualRow[]>(
     () =>
-      peekCachedView<BudgetVsActualRow>('v_budget_vs_actual', { period, currency })?.rows.filter(
-        (r) => r.section === 'expenses',
-      ).slice(0, 5) ?? [],
+      peekCachedView<BudgetVsActualRow>('v_budget_vs_actual', {
+        ...resolved.queryParams,
+        currency,
+      })
+        ?.rows.filter((r) => r.section === 'expenses')
+        .slice(0, 5) ?? [],
   );
   const [recentEntries, setRecentEntries] = useState<LedgerEntryRow[]>(
     () =>
@@ -73,6 +267,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [accounts, setAccounts] = useState<AccountDefinition[]>(
     () => peekCachedView<AccountDefinition>('v_accounts')?.rows.slice(0, 4) ?? [],
   );
+  const [allAccounts, setAllAccounts] = useState<AccountDefinition[]>(
+    () => peekCachedView<AccountDefinition>('v_accounts')?.rows ?? [],
+  );
+  const currentMonth = useMemo(() => new Date().toISOString().slice(0, 7), []);
+  const [attachedAccounts, setAttachedAccounts] = useState<Set<string>>(() => {
+    const cached = peekCachedView<StatementRecord>('v_statements', { period: new Date().toISOString().slice(0, 7) });
+    return new Set(cached?.rows.map((r) => r.account.toLowerCase()) ?? []);
+  });
+  const [statementAlertDismissed, setStatementAlertDismissed] = useState<boolean>(() => {
+    try {
+      return (
+        window.localStorage.getItem(`mydas.dismissedStatementAlert.${new Date().toISOString().slice(0, 7)}`) === '1'
+      );
+    } catch {
+      return false;
+    }
+  });
   const [showColdLoader, setShowColdLoader] = useState(false);
 
   useEffect(() => {
@@ -81,14 +292,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (active) setShowColdLoader(true);
     }, 160);
     const load = async () => {
-      const [kpiRes, cfRes, catRes, bRes, recentRes, accRes] = await Promise.all([
-        mydas.queryView<DashboardKpis>('v_dashboard_kpis', { period, currency }),
-        mydas.queryView<MonthlyCashflowRow>('v_monthly_cashflow', { currency }),
-        mydas.queryView<CategoryBreakdownRow>('v_category_breakdown', { period, currency }),
-        mydas.queryView<BudgetVsActualRow>('v_budget_vs_actual', { period, currency }),
-        mydas.queryView<LedgerEntryRow>('v_ledger_entries', { limit: 5, offset: 0 }),
-        mydas.queryView<AccountDefinition>('v_accounts'),
-      ]);
+      const [kpiRes, cfRes, catRes, bRes, recentRes, accRes, periodsRes, stmtsRes] =
+        await Promise.all([
+          mydas.queryView<DashboardKpis>('v_dashboard_kpis', {
+            ...resolved.queryParams,
+            currency,
+          }),
+          mydas.queryView<MonthlyCashflowRow>('v_monthly_cashflow', {
+            ...resolved.cashflowParams,
+            currency,
+          }),
+          mydas.queryView<CategoryBreakdownRow>('v_category_breakdown', {
+            ...resolved.queryParams,
+            currency,
+          }),
+          mydas.queryView<BudgetVsActualRow>('v_budget_vs_actual', {
+            ...resolved.queryParams,
+            currency,
+          }),
+          mydas.queryView<LedgerEntryRow>('v_ledger_entries', { limit: 5, offset: 0 }),
+          mydas.queryView<AccountDefinition>('v_accounts'),
+          mydas.queryView<string>('v_periods'),
+          mydas.queryView<StatementRecord>('v_statements', { period: currentMonth }),
+        ]);
       if (!active) return;
       window.clearTimeout(loaderTimer);
       setKpi(kpiRes.rows[0] ?? null);
@@ -97,6 +323,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setBudgets(bRes.rows.filter((r) => r.section === 'expenses').slice(0, 5));
       setRecentEntries(recentRes.rows);
       setAccounts(accRes.rows.slice(0, 4));
+      setAllAccounts(accRes.rows);
+      setAvailablePeriods(periodsRes.rows);
+      setAttachedAccounts(new Set(stmtsRes.rows.map((r) => r.account.toLowerCase())));
       setShowColdLoader(false);
     };
     void load();
@@ -104,7 +333,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       active = false;
       window.clearTimeout(loaderTimer);
     };
-  }, [period, currency, refreshToken]);
+  }, [resolved, currency, refreshToken]);
+
+  const handleTimeframeChange = (next: string) => {
+    setTimeframe(next);
+    if (next.startsWith('month:')) {
+      onChangePeriod(next.slice(6));
+    } else if (next === 'this_month') {
+      onChangePeriod(new Date().toISOString().slice(0, 7));
+    }
+  };
 
   const kpiCards = [
     {
@@ -122,7 +360,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     {
       label: 'Total Spent',
       value: kpi?.totalSpent ?? '0.00',
-      meta: `${kpi?.transactionCount ?? 0} entries in ${period}`,
+      meta: `${kpi?.transactionCount ?? 0} entries · ${resolved.shortLabel}`,
       tone: 'text-foreground',
       target: 'tracking' as const,
     },
@@ -151,45 +389,73 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
   ];
 
+  const statementAccounts = useMemo(
+    () =>
+      allAccounts.filter(
+        (a) =>
+          (a.kind === 'credit_card' ||
+            a.kind === 'checking' ||
+            a.kind === 'savings' ||
+            a.kind === 'ewallet') &&
+          !attachedAccounts.has(a.account.toLowerCase()),
+      ),
+    [allAccounts, attachedAccounts],
+  );
+
+  const dismissStatementAlert = () => {
+    setStatementAlertDismissed(true);
+    try {
+      window.localStorage.setItem(`mydas.dismissedStatementAlert.${currentMonth}`, '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5 2xl:space-y-4">
       {/* Header Row */}
       <div
-        className="motion-stagger flex flex-wrap items-end justify-between gap-4 pb-1"
+        className="motion-stagger flex flex-wrap items-end justify-between gap-3 pb-0.5"
         style={{ '--stagger-index': 0 } as React.CSSProperties}
       >
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {formatPeriodLabel(period)} · {currency}
+            {resolved.label} · {currency}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5 transition-colors duration-200 hover:border-border-strong">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="group/chev h-7 w-7 rounded-full"
-              onClick={() => onChangePeriod(shiftPeriod(period, -1))}
-            >
-              <ChevronLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:-translate-x-0.5" />
-            </Button>
-            <span
-              key={period}
-              className="motion-value min-w-[82px] px-2 text-center font-mono text-xs tabular-nums"
-            >
-              {period}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="group/chev h-7 w-7 rounded-full"
-              onClick={() => onChangePeriod(shiftPeriod(period, 1))}
-            >
-              <ChevronRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:translate-x-0.5" />
-            </Button>
-          </div>
+          <Select value={timeframe} onValueChange={handleTimeframeChange}>
+            <SelectTrigger className="h-8 min-w-[168px] rounded-full bg-card px-3">
+              <div className="flex items-center gap-2">
+                <CalendarRange className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <SelectValue />
+              </div>
+            </SelectTrigger>
+            <SelectContent className="max-h-80">
+              {TIMEFRAME_PRESETS.map((preset) => (
+                <SelectItem key={preset.value} value={preset.value}>
+                  {preset.label}
+                </SelectItem>
+              ))}
+              {availablePeriods.length > 0 && (
+                <>
+                  <div className="my-1 border-t border-border px-2 pt-1.5 pb-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Months
+                  </div>
+                  {availablePeriods.map((p) => (
+                    <SelectItem key={p} value={`month:${p}`}>
+                      <span className="font-mono tabular-nums">{p}</span>
+                      <span className="ml-2 text-muted-foreground">
+                        {formatPeriodLabel(p)}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </>
+              )}
+            </SelectContent>
+          </Select>
 
           <Select value={currency} onValueChange={onChangeCurrency}>
             <SelectTrigger className="h-8 w-24 rounded-full bg-card">
@@ -203,19 +469,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ))}
             </SelectContent>
           </Select>
+
+          <SwipeViewToggle mode={viewMode} onChange={switchViewMode} />
         </div>
       </div>
+
+      {/* Dismissible Monthly Statement Upload Reminder */}
+      {!statementAlertDismissed && statementAccounts.length > 0 && (
+        <div
+          role="status"
+          className="motion-stagger flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius)] border border-caution/30 bg-caution-subtle px-4 py-2.5 text-xs"
+          style={{ '--stagger-index': 1 } as React.CSSProperties}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-caution" strokeWidth={1.75} />
+            <span className="truncate text-foreground">
+              <strong className="font-semibold">Statements due ({currentMonth}):</strong>{' '}
+              <span className="text-muted-foreground">
+                {statementAccounts
+                  .slice(0, 3)
+                  .map((a) => a.label)
+                  .join(', ')}
+                {statementAccounts.length > 3
+                  ? ` +${statementAccounts.length - 3} more`
+                  : ''}
+              </span>
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onNavigate('wallet')}
+              className="group/link inline-flex items-center gap-1 rounded-full bg-card/80 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-card cursor-pointer"
+            >
+              <span>Open Wallet</span>
+              <span className="transition-transform duration-150 group-hover/link:translate-x-0.5">
+                →
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={dismissStatementAlert}
+              aria-label="Dismiss statement reminder"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-card/80 hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {!kpi && showColdLoader ? (
         <div className="py-20 text-center text-xs text-muted-foreground">Loading ledger views…</div>
       ) : (
         <>
           {/* Row 1: 4 Equal KPI Bento Cards */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 2xl:gap-4">
             {kpiCards.map((card, idx) => (
               <Card
                 key={card.label}
-                className="motion-stagger p-5"
+                className="motion-stagger p-4 xl:p-5"
                 style={{ '--stagger-index': idx + 1 } as React.CSSProperties}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -235,7 +548,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </button>
                 </div>
                 <div
-                  key={`${period}-${currency}-${card.value}`}
+                  key={`${timeframe}-${currency}-${card.value}`}
                   className={cn('motion-value kpi-value mt-3 text-[28px] leading-8', card.tone)}
                 >
                   {card.value}
@@ -245,17 +558,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ))}
           </div>
 
-          {/* Row 2: Asymmetric 7 / 5 Split — Cash Flow Gradient + Spending Donut */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Swap Region: Bento Overview ↔ Full Monthly Calendar */}
+          <div
+            className={cn(
+              'swap-stage',
+              swapPhase === 'out'
+                ? swapDir === 'forward'
+                  ? 'swap-out-left'
+                  : 'swap-out-right'
+                : swapPhase === 'in'
+                  ? swapDir === 'forward'
+                    ? 'swap-in-right'
+                    : 'swap-in-left'
+                  : '',
+            )}
+          >
+            {displayedMode === 'calendar' ? (
+              <DashboardCalendarView
+                period={period}
+                currency={currency}
+                accounts={allAccounts}
+                refreshToken={refreshToken}
+                onChangePeriod={onChangePeriod}
+                onOpenQuickEntry={onOpenQuickEntry}
+                onNavigateWallet={() => onNavigate('wallet')}
+              />
+            ) : (
+              <div className="space-y-3.5 2xl:space-y-4">
+                {/* Row 2: Responsive Asymmetric Split — Cash Flow Gradient + Spending Donut */}
+                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12 2xl:gap-4">
             <Card
-              className="motion-stagger p-5 lg:col-span-7"
+              className="motion-stagger p-4 xl:p-5 lg:col-span-7 2xl:col-span-8"
               style={{ '--stagger-index': 5 } as React.CSSProperties}
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between">
                 <div>
                   <h2 className="text-[15px] font-medium tracking-tight">Cash Flow</h2>
                   <p className="text-xs text-muted-foreground">
-                    Inflows (lime) vs. outflows · dashed line shows average income
+                    Inflows vs. outflows · dashed line shows average income
                   </p>
                 </div>
                 <span className="rounded-full bg-card-elevated px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground">
@@ -266,13 +606,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </Card>
 
             <Card
-              className="motion-stagger p-5 lg:col-span-5"
+              className="motion-stagger p-4 xl:p-5 lg:col-span-5 2xl:col-span-4"
               style={{ '--stagger-index': 6 } as React.CSSProperties}
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between">
                 <div>
                   <h2 className="text-[15px] font-medium tracking-tight">Total Spending</h2>
-                  <p className="text-xs text-muted-foreground">Top categories in {period}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Top categories · {resolved.shortLabel}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -294,13 +636,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Row 3: 3-Column Utility Strip */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3 2xl:gap-4">
             {/* Budget Progress */}
             <Card
-              className="motion-stagger p-5"
+              className="motion-stagger p-4 xl:p-5"
               style={{ '--stagger-index': 7 } as React.CSSProperties}
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-[15px] font-medium tracking-tight">Budget Progress</h2>
                 <button
                   type="button"
@@ -315,7 +657,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               {budgets.length === 0 ? (
                 <div className="py-8 text-center text-xs text-muted-foreground">
-                  No budgets planned for {period}.
+                  No budgets planned for {resolved.shortLabel}.
                 </div>
               ) : (
                 <div className="space-y-3.5">
@@ -352,10 +694,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Recent Ledger */}
             <Card
-              className="motion-stagger p-5"
+              className="motion-stagger p-4 xl:p-5"
               style={{ '--stagger-index': 8 } as React.CSSProperties}
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-[15px] font-medium tracking-tight">Recent Ledger</h2>
                 <button
                   type="button"
@@ -428,17 +770,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Accounts 2x2 Mini-Cards */}
             <Card
-              className="motion-stagger p-5"
+              className="motion-stagger p-4 xl:p-5"
               style={{ '--stagger-index': 9 } as React.CSSProperties}
             >
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-[15px] font-medium tracking-tight">Accounts</h2>
                 <button
                   type="button"
-                  onClick={() => onNavigate('settings')}
+                  onClick={() => onNavigate('wallet')}
                   className="group/link inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
                 >
-                  <span>Manage</span>
+                  <span>Open wallet</span>
                   <span className="transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/link:translate-x-1">
                     →
                   </span>
@@ -458,12 +800,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       : resolvePaymentBrand(acc.institution, acc.label);
                   const network = isCard ? resolveCardNetwork(acc.label, acc.institution) : null;
                   return (
-                    <div
+                    <button
                       key={acc.account}
+                      type="button"
+                      onClick={() => onNavigate('wallet')}
                       className={cn(
-                        'float-mini relative flex flex-col justify-between overflow-hidden border p-3.5 hover:border-border-strong',
+                        'float-mini relative flex flex-col justify-between overflow-hidden border p-3.5 text-left hover:border-border-strong cursor-pointer',
                         isCard
-                          ? 'rounded-[14px] border-white/10 text-white'
+                          ? 'rounded-[14px] border-black/15 dark:border-white/10 text-white shadow-sm'
                           : isCash
                             ? 'rounded-[10px] border-dashed border-inflow/35 bg-card-elevated'
                             : isWallet
@@ -540,11 +884,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {bal}
                         </div>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             </Card>
+          </div>
+              </div>
+            )}
           </div>
         </>
       )}
