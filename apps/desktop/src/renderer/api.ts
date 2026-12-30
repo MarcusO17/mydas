@@ -57,4 +57,10 @@ export const mydas: MydasIpcApi = {
     viewCache.clear();
     return res;
   },
+  async suggestEntry(input) {
+    if (!window.mydas?.suggestEntry) {
+      return null;
+    }
+    return window.mydas.suggestEntry(input);
+  },
 };

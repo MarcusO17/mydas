@@ -115,6 +115,29 @@ function registerIpcHandlers(): void {
     return sdk.rebuildIndex();
   });
 
+  ipcMain.handle(
+    'mydas:suggestEntry',
+    async (
+      event,
+      input: { payee?: unknown; account?: unknown; amount?: unknown; date?: unknown },
+    ) => {
+      assertValidSender(event);
+      if (!sdk) return null;
+      if (!input || typeof input !== 'object' || typeof input.payee !== 'string') {
+        return null;
+      }
+      return sdk.suggestEntry({
+        payee: input.payee,
+        account: typeof input.account === 'string' ? input.account : undefined,
+        amount:
+          typeof input.amount === 'string' || typeof input.amount === 'number'
+            ? input.amount
+            : undefined,
+        date: typeof input.date === 'string' ? input.date : undefined,
+      });
+    },
+  );
+
   ipcMain.handle('mydas:backup:export', async (event) => {
     try {
       assertValidSender(event);

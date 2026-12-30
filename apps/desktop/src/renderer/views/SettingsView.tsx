@@ -6,6 +6,7 @@ import type { AccountDefinition, AccountKind } from '@mydas/sdk';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DatePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
   DialogContent,
@@ -482,13 +483,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       >
                         Opening Balance Date
                       </label>
-                      <Input
+                      <DatePicker
                         id="acc-opening-date"
-                        type="date"
-                        className="font-mono"
                         value={openingBalanceDate}
-                        onChange={(e) => setOpeningBalanceDate(e.target.value)}
-                        required={openingBalance.trim().length > 0 && Number(openingBalance.trim()) !== 0}
+                        onChange={setOpeningBalanceDate}
                       />
                     </div>
                   </>
@@ -827,13 +825,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="text-xs font-medium text-muted-foreground" htmlFor="rec-date">
                     As of Date
                   </label>
-                  <Input
+                  <DatePicker
                     id="rec-date"
-                    type="date"
-                    className="font-mono"
                     value={reconcileDate}
-                    onChange={(e) => setReconcileDate(e.target.value)}
-                    required
+                    onChange={setReconcileDate}
                   />
                 </div>
                 <DialogFooter>

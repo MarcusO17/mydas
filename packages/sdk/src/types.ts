@@ -1,4 +1,10 @@
 import type { AccountDefinition, AccountKind, LedgerEvent, NewLedgerEvent, Posting } from '@mydas/core';
+import type {
+  EntrySuggestion,
+  RankedCategoryPrediction,
+  SuggestEntryInput,
+  SuggestionSource,
+} from '@mydas/store';
 
 export type BudgetSection = 'income' | 'expenses' | 'savings';
 
@@ -249,6 +255,14 @@ export interface MydasIpcApi {
     params?: ViewQueryParams,
   ) => Promise<ViewQueryResult<T>>;
   rebuildIndex: () => Promise<{ eventCount: number; postingCount: number; durationMs: number }>;
+  suggestEntry: (input: SuggestEntryInput) => Promise<EntrySuggestion | null>;
 }
 
-export type { AccountDefinition, AccountKind };
+export type {
+  AccountDefinition,
+  AccountKind,
+  EntrySuggestion,
+  RankedCategoryPrediction,
+  SuggestEntryInput,
+  SuggestionSource,
+};

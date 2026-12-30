@@ -3,6 +3,15 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { getCategoryPrefix, isValidDecimalString, toDecimal } from '@mydas/core';
 import type { LedgerEvent } from '@mydas/core';
+import {
+  groupMerchant,
+  suggestEntry as runSuggestEntry,
+  trainMerchantClassifier,
+  type ClassifierSample,
+  type EntrySuggestion,
+  type SerializedClassifierModel,
+  type SuggestEntryInput,
+} from './autofill/index.js';
 
 const SCHEMA_SQL = `
 CREATE TABLE events (
@@ -72,6 +81,31 @@ CREATE TABLE budget_targets (
 );
 
 CREATE INDEX idx_budget_targets_period_category ON budget_targets (period, category);
+
+-- Disposable 3-tier auto-fill index tables (rebuilt deterministically from ledger.jsonl)
+
+CREATE TABLE merchant_groups (
+  canonical_merchant TEXT NOT NULL,
+  account TEXT NOT NULL,
+  most_recent_category TEXT NOT NULL,
+  most_recent_tags TEXT DEFAULT '[]',
+  tx_count INTEGER NOT NULL,
+  avg_amount REAL NOT NULL,
+  median_delta_days REAL,
+  last_date TEXT NOT NULL,
+  PRIMARY KEY (canonical_merchant, account)
+);
+
+CREATE VIRTUAL TABLE merchant_fts USING fts5(
+  canonical_merchant,
+  tokenize='trigram'
+);
+
+CREATE TABLE autofill_model (
+  id TEXT PRIMARY KEY,
+  model_json TEXT NOT NULL,
+  trained_at TEXT NOT NULL
+);
 
 -- Published SQL Views (single canonical ledger, no book_id)
 
@@ -182,6 +216,7 @@ ORDER BY p.effective_date ASC, p.event_id ASC;
 export class SqliteIndex {
   public readonly dbPath: string;
   private db: Database.Database;
+  private cachedModel: SerializedClassifierModel | null | undefined = undefined;
 
   constructor(dbPath: string) {
     this.dbPath = path.resolve(dbPath);
@@ -255,6 +290,61 @@ export class SqliteIndex {
         );
       `);
     }
+
+    const merchantGroupsTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_groups'")
+      .get();
+    const merchantFtsTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_fts'")
+      .get();
+    const autofillModelTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='autofill_model'")
+      .get();
+
+    let needsAutofillRebuild = false;
+    if (!merchantGroupsTable) {
+      this.db.exec(`
+        CREATE TABLE merchant_groups (
+          canonical_merchant TEXT NOT NULL,
+          account TEXT NOT NULL,
+          most_recent_category TEXT NOT NULL,
+          most_recent_tags TEXT DEFAULT '[]',
+          tx_count INTEGER NOT NULL,
+          avg_amount REAL NOT NULL,
+          median_delta_days REAL,
+          last_date TEXT NOT NULL,
+          PRIMARY KEY (canonical_merchant, account)
+        );
+      `);
+      needsAutofillRebuild = true;
+    }
+    if (!merchantFtsTable) {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE merchant_fts USING fts5(
+          canonical_merchant,
+          tokenize='trigram'
+        );
+      `);
+      needsAutofillRebuild = true;
+    }
+    if (!autofillModelTable) {
+      this.db.exec(`
+        CREATE TABLE autofill_model (
+          id TEXT PRIMARY KEY,
+          model_json TEXT NOT NULL,
+          trained_at TEXT NOT NULL
+        );
+      `);
+      needsAutofillRebuild = true;
+    }
+    if (needsAutofillRebuild) {
+      const eventCount = (
+        this.db.prepare('SELECT COUNT(*) as count FROM events').get() as { count: number }
+      ).count;
+      if (eventCount > 0) {
+        this.rebuildAutofillIndex();
+      }
+    }
   }
 
   /** Returns the raw Database instance for read queries. */
@@ -275,6 +365,9 @@ export class SqliteIndex {
         DROP VIEW IF EXISTS v_unbudgeted_spend;
         DROP VIEW IF EXISTS v_budget_vs_actual;
         DROP VIEW IF EXISTS v_ledger_entries;
+        DROP TABLE IF EXISTS autofill_model;
+        DROP TABLE IF EXISTS merchant_fts;
+        DROP TABLE IF EXISTS merchant_groups;
         DROP TABLE IF EXISTS budget_groups;
         DROP TABLE IF EXISTS categories;
         DROP TABLE IF EXISTS accounts;
@@ -288,6 +381,7 @@ export class SqliteIndex {
       for (const event of allEvents) {
         postingCount += this.insertEventInternal(event);
       }
+      this.rebuildAutofillIndex();
       return { eventCount: allEvents.length, postingCount };
     });
 
@@ -298,8 +392,228 @@ export class SqliteIndex {
   indexEvent(event: LedgerEvent): void {
     const tx = this.db.transaction((ev: LedgerEvent) => {
       this.insertEventInternal(ev);
+      if (ev.type === 'transaction' || ev.type === 'correction') {
+        this.rebuildAutofillIndex();
+      }
     });
     tx(event);
+  }
+
+  /**
+   * Rebuilds `merchant_groups`, `merchant_fts`, and the Tier 3 logistic
+   * regression classifier strictly from indexed ledger events.
+   */
+  rebuildAutofillIndex(): void {
+    const rawRows = this.db
+      .prepare(`
+        SELECT
+          e.id AS event_id,
+          e.effective_date,
+          e.payee,
+          e.tags_json,
+          p.account,
+          p.amount
+        FROM events e
+        JOIN postings p ON p.event_id = e.id
+        WHERE e.is_voided = 0
+          AND e.type IN ('transaction', 'correction')
+          AND e.payee IS NOT NULL
+          AND trim(e.payee) != ''
+        ORDER BY e.effective_date ASC, e.id ASC, p.id ASC
+      `)
+      .all() as Array<{
+      event_id: string;
+      effective_date: string;
+      payee: string;
+      tags_json: string;
+      account: string;
+      amount: string;
+    }>;
+
+    // Group postings per event in chronological order.
+    const eventMap = new Map<
+      string,
+      {
+        eventId: string;
+        effectiveDate: string;
+        payee: string;
+        tags: string[];
+        postings: Array<{ account: string; amount: string }>;
+      }
+    >();
+    for (const r of rawRows) {
+      let ev = eventMap.get(r.event_id);
+      if (!ev) {
+        let tags: string[] = [];
+        try {
+          const parsed = JSON.parse(r.tags_json);
+          tags = Array.isArray(parsed) ? parsed.map((t) => String(t)).filter(Boolean) : [];
+        } catch {
+          tags = [];
+        }
+        ev = {
+          eventId: r.event_id,
+          effectiveDate: r.effective_date,
+          payee: r.payee,
+          tags,
+          postings: [],
+        };
+        eventMap.set(r.event_id, ev);
+      }
+      ev.postings.push({ account: r.account, amount: r.amount });
+    }
+
+    interface GroupAccum {
+      canonical: string;
+      account: string;
+      mostRecentCategory: string;
+      mostRecentTags: string[];
+      txCount: number;
+      amountSum: number;
+      dates: string[];
+      lastDate: string;
+    }
+
+    const groups = new Map<string, GroupAccum>();
+    const samples: ClassifierSample[] = [];
+
+    for (const ev of eventMap.values()) {
+      const lowerPayee = ev.payee.trim().toLowerCase();
+      if (lowerPayee === 'opening balance' || lowerPayee === 'balance adjustment') {
+        continue;
+      }
+
+      const categoryPosting =
+        ev.postings.find((p) => p.account.toLowerCase().startsWith('expenses:')) ??
+        ev.postings.find((p) => p.account.toLowerCase().startsWith('income:')) ??
+        ev.postings.find((p) => p.account.toLowerCase().startsWith('savings:')) ??
+        ev.postings.find((p) => p.account.toLowerCase().startsWith('funds:'));
+      if (!categoryPosting) continue;
+
+      const offsetPosting = ev.postings.find((p) => {
+        const l = p.account.toLowerCase();
+        return l.startsWith('assets:') || l.startsWith('liabilities:');
+      });
+
+      const canonical = groupMerchant(ev.payee);
+      const category = categoryPosting.account.trim().toLowerCase();
+      const offsetAccount = offsetPosting ? offsetPosting.account.trim().toLowerCase() : '';
+      const amtNum = Math.abs(Number(categoryPosting.amount));
+      const validAmt = Number.isFinite(amtNum) ? amtNum : 0;
+
+      samples.push({
+        payee: ev.payee,
+        category,
+        amount: validAmt > 0 ? validAmt : undefined,
+        date: ev.effectiveDate,
+        account: offsetAccount || undefined,
+      });
+
+      if (canonical.length < 2) continue;
+
+      const key = `${canonical}\u0000${offsetAccount}`;
+      let acc = groups.get(key);
+      if (!acc) {
+        acc = {
+          canonical,
+          account: offsetAccount,
+          mostRecentCategory: category,
+          mostRecentTags: ev.tags,
+          txCount: 0,
+          amountSum: 0,
+          dates: [],
+          lastDate: ev.effectiveDate,
+        };
+        groups.set(key, acc);
+      }
+      acc.mostRecentCategory = category;
+      acc.mostRecentTags = ev.tags;
+      acc.txCount += 1;
+      acc.amountSum += validAmt;
+      acc.dates.push(ev.effectiveDate);
+      acc.lastDate = ev.effectiveDate;
+    }
+
+    const computeMedianDeltaDays = (dates: string[]): number | null => {
+      if (dates.length < 2) return null;
+      const msList = dates
+        .map((d) => Date.parse(`${d}T00:00:00Z`))
+        .filter((ms) => Number.isFinite(ms))
+        .sort((a, b) => a - b);
+      if (msList.length < 2) return null;
+      const deltas: number[] = [];
+      for (let i = 1; i < msList.length; i++) {
+        const diffDays = (msList[i] - msList[i - 1]) / 86400000;
+        if (diffDays >= 0) deltas.push(diffDays);
+      }
+      if (deltas.length === 0) return null;
+      deltas.sort((a, b) => a - b);
+      const mid = Math.floor(deltas.length / 2);
+      const median =
+        deltas.length % 2 === 1 ? deltas[mid] : (deltas[mid - 1] + deltas[mid]) / 2;
+      return Math.round(median * 100) / 100;
+    };
+
+    this.db.exec('DELETE FROM merchant_groups;');
+    this.db.exec('DELETE FROM merchant_fts;');
+    this.db.exec('DELETE FROM autofill_model;');
+
+    const insertGroup = this.db.prepare(`
+      INSERT INTO merchant_groups
+        (canonical_merchant, account, most_recent_category, most_recent_tags, tx_count, avg_amount, median_delta_days, last_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertFts = this.db.prepare(
+      'INSERT INTO merchant_fts (canonical_merchant) VALUES (?)',
+    );
+    const seenCanonical = new Set<string>();
+
+    for (const acc of groups.values()) {
+      const avgAmount = acc.txCount > 0 ? Math.round((acc.amountSum / acc.txCount) * 100) / 100 : 0;
+      const medianDeltaDays = computeMedianDeltaDays(acc.dates);
+      insertGroup.run(
+        acc.canonical,
+        acc.account,
+        acc.mostRecentCategory,
+        JSON.stringify(acc.mostRecentTags),
+        acc.txCount,
+        avgAmount,
+        medianDeltaDays,
+        acc.lastDate,
+      );
+      if (!seenCanonical.has(acc.canonical)) {
+        seenCanonical.add(acc.canonical);
+        insertFts.run(acc.canonical);
+      }
+    }
+
+    const model = trainMerchantClassifier(samples);
+    this.cachedModel = model;
+    if (model) {
+      this.db
+        .prepare(
+          `INSERT INTO autofill_model (id, model_json, trained_at)
+           VALUES ('default', ?, ?)`,
+        )
+        .run(JSON.stringify(model), model.trainedAt);
+    }
+  }
+
+  /** Sub-millisecond 3-tier auto-fill suggestion lookup. */
+  suggestEntry(input: SuggestEntryInput): EntrySuggestion | null {
+    if (this.cachedModel === undefined) {
+      try {
+        const row = this.db
+          .prepare("SELECT model_json FROM autofill_model WHERE id = 'default'")
+          .get() as { model_json: string } | undefined;
+        this.cachedModel = row?.model_json
+          ? (JSON.parse(row.model_json) as SerializedClassifierModel)
+          : null;
+      } catch {
+        this.cachedModel = null;
+      }
+    }
+    return runSuggestEntry(this.db, input, this.cachedModel);
   }
 
   private insertEventInternal(event: LedgerEvent): number {

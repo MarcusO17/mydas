@@ -11,7 +11,12 @@ import {
   type LedgerEvent,
   type NewLedgerEvent,
 } from '@mydas/core';
-import type { MydasStore, RebuildResult } from '@mydas/store';
+import type {
+  EntrySuggestion,
+  MydasStore,
+  RebuildResult,
+  SuggestEntryInput,
+} from '@mydas/store';
 import type {
   AnnualBudgetPlanResult,
   AnnualBudgetRow,
@@ -375,6 +380,11 @@ export class MydasSdk {
   /** Rebuilds the disposable SQLite index deterministically from ledger.jsonl. */
   rebuildIndex(): RebuildResult {
     return this.store.rebuildIndex();
+  }
+
+  /** Sub-millisecond 3-tier auto-fill suggestion lookup for Quick Entry. */
+  suggestEntry(input: SuggestEntryInput): EntrySuggestion | null {
+    return this.store.suggestEntry(input);
   }
 
   /** Executes a published view query with exact decimal arithmetic. */

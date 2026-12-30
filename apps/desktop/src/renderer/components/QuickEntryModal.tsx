@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { List, Plus, X } from 'lucide-react';
 import { findCurrencyImbalances, isValidDecimalString, type Posting } from '@mydas/core';
 import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
-import type { AccountDefinition } from '@mydas/sdk';
+import type { AccountDefinition, AnnualBudgetPlanResult, EntrySuggestion } from '@mydas/sdk';
 import { Button } from '@/components/ui/button';
+import { DatePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
   DialogContent,
@@ -29,6 +30,25 @@ interface QuickEntryModalProps {
   onSaved: (message: string) => void;
 }
 
+const DEFAULT_CATEGORIES: Record<'expenses' | 'income' | 'savings', string[]> = {
+  expenses: [
+    'Dining',
+    'Food',
+    'Groceries',
+    'Health',
+    'Housing',
+    'Insurance',
+    'Leisure',
+    'Shopping',
+    'Subscriptions',
+    'Transport',
+    'Travel',
+    'Utilities',
+  ],
+  income: ['Bonus', 'Freelance', 'Salary'],
+  savings: ['Emergency', 'Investments', 'Sinking Fund'],
+};
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -49,8 +69,12 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [splitMode, setSplitMode] = useState(false);
 
   const [accounts, setAccounts] = useState<AccountDefinition[]>([]);
+  const [ledgerCategories, setLedgerCategories] = useState<
+    Record<'expenses' | 'income' | 'savings', string[]>
+  >({ expenses: [], income: [], savings: [] });
   const [entryType, setEntryType] = useState<'expenses' | 'income' | 'savings'>('expenses');
-  const [categoryName, setCategoryName] = useState('Food');
+  const [categoryName, setCategoryName] = useState('');
+  const [customCategoryMode, setCustomCategoryMode] = useState(false);
   const [offsetAccount, setOffsetAccount] = useState('assets:checking');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency);
@@ -63,6 +87,62 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [categoryTouched, setCategoryTouched] = useState(false);
+  const [amountTouched, setAmountTouched] = useState(false);
+  const [amountAutoFilled, setAmountAutoFilled] = useState(false);
+  const [tagsTouched, setTagsTouched] = useState(false);
+  const [accountTouched, setAccountTouched] = useState(false);
+  const [suggestion, setSuggestion] = useState<EntrySuggestion | null>(null);
+  const suggestSeqRef = useRef(0);
+
+  const categoryOptions = useMemo(() => {
+    const merged = new Set<string>([
+      ...DEFAULT_CATEGORIES[entryType],
+      ...ledgerCategories[entryType],
+    ]);
+    if (categoryName.trim()) merged.add(categoryName.trim());
+    return Array.from(merged).sort((a, b) => a.localeCompare(b));
+  }, [entryType, ledgerCategories, categoryName]);
+
+  const applyCategoryChoice = useCallback(
+    (rawCategory: string, sug?: EntrySuggestion | null) => {
+      const lower = rawCategory.trim().toLowerCase();
+      if (lower.startsWith('income:')) {
+        setEntryType('income');
+      } else if (lower.startsWith('savings:') || lower.startsWith('funds:')) {
+        setEntryType('savings');
+      } else {
+        setEntryType('expenses');
+      }
+      setCustomCategoryMode(false);
+      setCategoryName(formatCategoryLabel(rawCategory));
+
+      if (sug) {
+        if (!amountTouched && (!amount.trim() || amountAutoFilled) && sug.suggestedAmount) {
+          setAmount(sug.suggestedAmount);
+          setAmountAutoFilled(true);
+        }
+        if (!tagsTouched && !tagsText.trim() && sug.tags.length > 0) {
+          setTagsText(sug.tags.join(', '));
+        }
+        if (
+          !accountTouched &&
+          sug.account &&
+          accounts.some((a) => a.account.toLowerCase() === sug.account!.toLowerCase())
+        ) {
+          const matched = accounts.find(
+            (a) => a.account.toLowerCase() === sug.account!.toLowerCase(),
+          );
+          if (matched) {
+            setOffsetAccount(matched.account);
+            setCurrency(matched.currency);
+          }
+        }
+      }
+    },
+    [accounts, accountTouched, amount, amountAutoFilled, amountTouched, tagsText, tagsTouched],
+  );
+
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -72,28 +152,160 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setEffectiveDate(today);
     setEffectiveTouched(false);
     setSplitMode(false);
+    setEntryType('expenses');
+    setCategoryName('');
+    setCustomCategoryMode(false);
+    setCategoryTouched(false);
+    setAmountTouched(false);
+    setAmountAutoFilled(false);
+    setTagsTouched(false);
+    setAccountTouched(false);
+    setSuggestion(null);
     setCurrency(defaultCurrency);
     setPostings([
       { account: 'expenses:food', amount: '', currency: defaultCurrency },
       { account: 'assets:checking', amount: '', currency: defaultCurrency },
     ]);
     const load = async () => {
-      const res = await mydas.queryView<AccountDefinition>('v_accounts');
-      if (!active || res.rows.length === 0) return;
-      setAccounts(res.rows);
-      setOffsetAccount(res.rows[0].account);
-      setCurrency(res.rows[0].currency);
-      setPostings((prev) =>
-        prev.map((p, i) =>
-          i === 1 ? { ...p, account: res.rows[0].account, currency: res.rows[0].currency } : p,
-        ),
-      );
+      const [accRes, planRes] = await Promise.all([
+        mydas.queryView<AccountDefinition>('v_accounts'),
+        mydas.queryView<AnnualBudgetPlanResult>('v_annual_budget_plan', {
+          year: today.slice(0, 4),
+          currency: defaultCurrency,
+        }),
+      ]);
+      if (!active) return;
+
+      const plan = planRes.rows[0];
+      if (plan) {
+        const next: Record<'expenses' | 'income' | 'savings', string[]> = {
+          expenses: [],
+          income: [],
+          savings: [],
+        };
+        for (const row of plan.rows) {
+          const label = formatCategoryLabel(row.category);
+          if (label && !next[row.section].includes(label)) {
+            next[row.section].push(label);
+          }
+        }
+        setLedgerCategories(next);
+      }
+
+      if (accRes.rows.length > 0) {
+        setAccounts(accRes.rows);
+        setOffsetAccount(accRes.rows[0].account);
+        setCurrency(accRes.rows[0].currency);
+        setPostings((prev) =>
+          prev.map((p, i) =>
+            i === 1 ? { ...p, account: accRes.rows[0].account, currency: accRes.rows[0].currency } : p,
+          ),
+        );
+      }
     };
     void load();
     return () => {
       active = false;
     };
   }, [open, defaultCurrency]);
+
+  useEffect(() => {
+    if (!open || splitMode) {
+      setSuggestion(null);
+      return;
+    }
+    const cleanPayee = payee.trim();
+    if (cleanPayee.length < 2) {
+      setSuggestion(null);
+      if (!categoryTouched) setCategoryName('');
+      if (amountAutoFilled && !amountTouched) {
+        setAmount('');
+        setAmountAutoFilled(false);
+      }
+      return;
+    }
+    const seq = ++suggestSeqRef.current;
+    const timer = window.setTimeout(() => {
+      void mydas
+        .suggestEntry({
+          payee: cleanPayee,
+          account: offsetAccount || undefined,
+          amount: amount.trim() || undefined,
+          date: effectiveDate || undefined,
+        })
+        .then((res) => {
+          if (seq !== suggestSeqRef.current) return;
+          if (!res) {
+            setSuggestion(null);
+            return;
+          }
+          const minDisplayConfidence = res.source === 'classifier' ? 0.15 : 0.45;
+          if (res.confidence < minDisplayConfidence) {
+            setSuggestion(null);
+            return;
+          }
+          setSuggestion(res);
+          // High confidence (>= 0.85): silently pre-fill untouched fields.
+          if (res.confidence >= 0.85) {
+            if (!categoryTouched || !categoryName.trim()) {
+              const lower = res.category.trim().toLowerCase();
+              if (lower.startsWith('income:')) setEntryType('income');
+              else if (lower.startsWith('savings:') || lower.startsWith('funds:')) {
+                setEntryType('savings');
+              } else {
+                setEntryType('expenses');
+              }
+              setCustomCategoryMode(false);
+              setCategoryName(formatCategoryLabel(res.category));
+            }
+            if (!amountTouched && (!amount.trim() || amountAutoFilled) && res.suggestedAmount) {
+              setAmount(res.suggestedAmount);
+              setAmountAutoFilled(true);
+            }
+            if (!tagsTouched && !tagsText.trim() && res.tags.length > 0) {
+              setTagsText(res.tags.join(', '));
+            }
+            if (!accountTouched && res.account) {
+              const matched = accounts.find(
+                (a) => a.account.toLowerCase() === res.account!.toLowerCase(),
+              );
+              if (matched) {
+                setOffsetAccount(matched.account);
+                setCurrency(matched.currency);
+              }
+            }
+          }
+        })
+        .catch(() => {
+          if (seq === suggestSeqRef.current) setSuggestion(null);
+        });
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    open,
+    splitMode,
+    payee,
+    amount,
+    offsetAccount,
+    effectiveDate,
+    categoryName,
+    categoryTouched,
+    amountTouched,
+    amountAutoFilled,
+    tagsTouched,
+    accountTouched,
+    accounts,
+    tagsText,
+  ]);
+
+  const showRankedPills =
+    !splitMode &&
+    suggestion !== null &&
+    suggestion.confidence < 0.85 &&
+    (suggestion.source === 'classifier'
+      ? suggestion.confidence >= 0.15
+      : suggestion.confidence >= 0.45);
 
   const handleDateChange = (nextDate: string) => {
     setDate(nextDate);
@@ -144,6 +356,10 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       const cleanAmt = amount.trim();
       if (!/^\d+(?:\.\d+)?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
         setError('Enter a valid positive decimal amount (e.g. 24.50).');
+        return;
+      }
+      if (!categoryName.trim()) {
+        setError('Select or enter a category.');
         return;
       }
       const rawCat = categoryName.trim().toLowerCase().replace(/\s+/g, '-');
@@ -208,14 +424,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-date">
                 Transaction Date
               </label>
-              <Input
-                id="qe-date"
-                type="date"
-                className="font-mono"
-                value={date}
-                onChange={(e) => handleDateChange(e.target.value)}
-                required
-              />
+              <DatePicker id="qe-date" value={date} onChange={handleDateChange} />
             </div>
 
             <div className="space-y-1">
@@ -225,16 +434,13 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               >
                 Effective Date (budget month)
               </label>
-              <Input
+              <DatePicker
                 id="qe-effective-date"
-                type="date"
-                className="font-mono"
                 value={effectiveDate}
-                onChange={(e) => {
+                onChange={(next) => {
                   setEffectiveTouched(true);
-                  setEffectiveDate(e.target.value);
+                  setEffectiveDate(next);
                 }}
-                required
               />
             </div>
 
@@ -244,35 +450,30 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               </label>
               <Input
                 id="qe-payee"
-                placeholder="Merchant or counterparty"
+                placeholder="Merchant or counterparty (auto-fills type, category & amount)"
                 value={payee}
                 onChange={(e) => setPayee(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Tab' &&
+                    !e.shiftKey &&
+                    showRankedPills &&
+                    suggestion &&
+                    suggestion.alternatives.length > 0
+                  ) {
+                    e.preventDefault();
+                    setCategoryTouched(true);
+                    applyCategoryChoice(suggestion.alternatives[0].category, suggestion);
+                  } else if (e.altKey && showRankedPills && suggestion) {
+                    const idx = Number(e.key) - 1;
+                    if (idx >= 0 && idx < Math.min(3, suggestion.alternatives.length)) {
+                      e.preventDefault();
+                      setCategoryTouched(true);
+                      applyCategoryChoice(suggestion.alternatives[idx].category, suggestion);
+                    }
+                  }
+                }}
                 autoFocus
-              />
-            </div>
-
-            <div className="col-span-2 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-narration">
-                Narration
-              </label>
-              <Input
-                id="qe-narration"
-                placeholder="Optional memo"
-                value={narration}
-                onChange={(e) => setNarration(e.target.value)}
-              />
-            </div>
-
-            <div className="col-span-2 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-tags">
-                Tags (comma-separated)
-              </label>
-              <Input
-                id="qe-tags"
-                className="font-mono"
-                placeholder="coffee, work, recurring"
-                value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
               />
             </div>
           </div>
@@ -286,32 +487,25 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
             <option value="funds:sinking" />
           </datalist>
 
-          <datalist id="mydas-friendly-categories">
-            <option value="Food" />
-            <option value="Groceries" />
-            <option value="Dining" />
-            <option value="Housing" />
-            <option value="Utilities" />
-            <option value="Transport" />
-            <option value="Insurance" />
-            <option value="Subscriptions" />
-            <option value="Leisure" />
-            <option value="Shopping" />
-            <option value="Health" />
-            <option value="Travel" />
-            <option value="Salary" />
-            <option value="Freelance" />
-            <option value="Emergency" />
-            <option value="Investments" />
-          </datalist>
-
           {!splitMode ? (
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium text-muted-foreground">Type</label>
                 <Select
                   value={entryType}
-                  onValueChange={(v) => setEntryType(v as 'expenses' | 'income' | 'savings')}
+                  onValueChange={(v) => {
+                    const nextType = v as 'expenses' | 'income' | 'savings';
+                    setEntryType(nextType);
+                    if (!customCategoryMode) {
+                      const nextSet = new Set([
+                        ...DEFAULT_CATEGORIES[nextType],
+                        ...ledgerCategories[nextType],
+                      ]);
+                      if (!nextSet.has(categoryName)) {
+                        setCategoryName('');
+                      }
+                    }
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -325,17 +519,136 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-cat">
-                  Category
-                </label>
-                <Input
-                  id="qe-cat"
-                  list="mydas-friendly-categories"
-                  placeholder="e.g. Food, Groceries, Salary"
-                  value={categoryName}
-                  onChange={(e) => setCategoryName(e.target.value)}
-                  required
-                />
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-cat">
+                    Category
+                  </label>
+                  {suggestion &&
+                    suggestion.confidence >= 0.85 &&
+                    (() => {
+                      const suggestedLabel = formatCategoryLabel(suggestion.category);
+                      const pct = Math.round(suggestion.confidence * 100);
+                      const differs =
+                        categoryName.trim().toLowerCase() !== suggestedLabel.toLowerCase();
+                      return differs ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCategoryTouched(true);
+                            applyCategoryChoice(suggestion.category, suggestion);
+                          }}
+                          className="rounded-full border border-accent/40 bg-accent-subtle px-2 py-0.5 font-mono text-[10px] text-inflow hover:border-accent cursor-pointer"
+                        >
+                          Apply: {suggestedLabel} · {pct}%
+                        </button>
+                      ) : (
+                        <span className="rounded-full bg-accent-subtle px-2 py-0.5 font-mono text-[10px] text-inflow">
+                          auto · {pct}%
+                        </span>
+                      );
+                    })()}
+                </div>
+                {customCategoryMode ? (
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      id="qe-cat"
+                      placeholder="Custom category name"
+                      value={categoryName}
+                      autoFocus
+                      onChange={(e) => {
+                        setCategoryTouched(true);
+                        setCategoryName(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.altKey && showRankedPills && suggestion) {
+                          const idx = Number(e.key) - 1;
+                          if (idx >= 0 && idx < Math.min(3, suggestion.alternatives.length)) {
+                            e.preventDefault();
+                            setCategoryTouched(true);
+                            applyCategoryChoice(suggestion.alternatives[idx].category, suggestion);
+                          }
+                        }
+                      }}
+                      required
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="shrink-0"
+                      title="Back to category list"
+                      aria-label="Back to category list"
+                      onClick={() => setCustomCategoryMode(false)}
+                    >
+                      <List className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ) : (
+                  <Select
+                    value={categoryName}
+                    onValueChange={(val) => {
+                      setCategoryTouched(true);
+                      if (val === '__custom__') {
+                        setCategoryName('');
+                        setCustomCategoryMode(true);
+                      } else {
+                        setCategoryName(val);
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      id="qe-cat"
+                      onKeyDown={(e) => {
+                        if (e.altKey && showRankedPills && suggestion) {
+                          const idx = Number(e.key) - 1;
+                          if (idx >= 0 && idx < Math.min(3, suggestion.alternatives.length)) {
+                            e.preventDefault();
+                            setCategoryTouched(true);
+                            applyCategoryChoice(suggestion.alternatives[idx].category, suggestion);
+                          }
+                        }
+                      }}
+                    >
+                      <SelectValue placeholder="Select category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {categoryOptions.map((cat) => (
+                        <SelectItem key={cat} value={cat}>
+                          {cat}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="__custom__">+ Custom category…</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+                {showRankedPills && suggestion && suggestion.alternatives.length > 0 && (
+                  <div
+                    className="flex flex-wrap gap-1.5 pt-1"
+                    role="group"
+                    aria-label="Suggested categories"
+                  >
+                    {suggestion.alternatives.slice(0, 3).map((alt, idx) => (
+                      <button
+                        key={alt.category}
+                        type="button"
+                        onClick={() => {
+                          setCategoryTouched(true);
+                          applyCategoryChoice(alt.category, suggestion);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card-elevated px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-accent hover:bg-accent-subtle cursor-pointer"
+                        title={`Press Alt+${idx + 1}${idx === 0 ? ' or Tab' : ''} to apply`}
+                      >
+                        <span className="font-mono text-[9.5px] text-muted-foreground">
+                          {idx + 1}
+                        </span>
+                        <span>{formatCategoryLabel(alt.category)}</span>
+                        <span className="font-mono text-[9.5px] text-muted-foreground">
+                          {Math.round(alt.confidence * 100)}%
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -345,6 +658,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 <Select
                   value={offsetAccount}
                   onValueChange={(val) => {
+                    setAccountTouched(true);
                     setOffsetAccount(val);
                     const matched = accounts.find((a) => a.account === val);
                     if (matched) setCurrency(matched.currency);
@@ -377,7 +691,11 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                   className="font-mono tabular-nums"
                   placeholder="24.50"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onChange={(e) => {
+                    setAmountTouched(true);
+                    setAmountAutoFilled(false);
+                    setAmount(e.target.value);
+                  }}
                   required
                 />
               </div>
@@ -483,6 +801,36 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               })()}
             </div>
           )}
+
+          <div className="grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
+            <div className="col-span-2 space-y-1">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-narration">
+                Narration
+              </label>
+              <Input
+                id="qe-narration"
+                placeholder="Optional memo"
+                value={narration}
+                onChange={(e) => setNarration(e.target.value)}
+              />
+            </div>
+
+            <div className="col-span-2 space-y-1">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-tags">
+                Tags (comma-separated)
+              </label>
+              <Input
+                id="qe-tags"
+                className="font-mono"
+                placeholder="coffee, work, recurring"
+                value={tagsText}
+                onChange={(e) => {
+                  setTagsTouched(true);
+                  setTagsText(e.target.value);
+                }}
+              />
+            </div>
+          </div>
 
           <DialogFooter>
             <Button

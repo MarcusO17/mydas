@@ -4,6 +4,7 @@ import type { LedgerEvent, NewLedgerEvent } from '@mydas/core';
 import { generateUlid } from '@mydas/core';
 import { JsonlLedgerLog } from './jsonl.js';
 import { SqliteIndex } from './sqlite-index.js';
+import type { EntrySuggestion, SuggestEntryInput } from './autofill/index.js';
 
 export interface MydasStoreOptions {
   /** Directory containing ledger.jsonl and index.sqlite (defaults to ./data). */
@@ -94,6 +95,11 @@ export class MydasStore {
   /** Returns the underlying better-sqlite3 Database instance for read queries. */
   getDb(): Database.Database {
     return this.index.getDatabase();
+  }
+
+  /** Predicts category, account, tags, and suggestedAmount via the 3-tier autofill index. */
+  suggestEntry(input: SuggestEntryInput): EntrySuggestion | null {
+    return this.index.suggestEntry(input);
   }
 
   close(): void {
