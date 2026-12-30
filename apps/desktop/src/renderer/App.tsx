@@ -11,18 +11,21 @@ import {
   Settings,
   Square,
   Sun,
+  Wallet,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { mydas } from './api';
+import mydasLogoUrl from './assets/brand/mydas-logo.png';
 import { QuickEntryModal } from './components/QuickEntryModal';
 import { BudgetingView } from './views/BudgetingView';
 import { DashboardView } from './views/DashboardView';
 import type { EnabledModules } from './views/ModulesView';
 import { SettingsView } from './views/SettingsView';
 import { TrackingView } from './views/TrackingView';
+import { WalletView } from './views/WalletView';
 
-type ActiveTab = 'dashboard' | 'tracking' | 'budgeting' | 'settings';
+type ActiveTab = 'dashboard' | 'tracking' | 'budgeting' | 'wallet' | 'settings';
 
 const DEFAULT_MODULES: EnabledModules = {
   dashboard: true,
@@ -272,6 +275,12 @@ export const App: React.FC = () => {
       show: enabledModules.budget,
     },
     {
+      id: 'wallet',
+      label: 'Wallet',
+      icon: <Wallet className="h-4 w-4" strokeWidth={1.75} />,
+      show: true,
+    },
+    {
       id: 'settings',
       label: 'Settings',
       icon: <Settings className="h-4 w-4" strokeWidth={1.75} />,
@@ -315,10 +324,15 @@ export const App: React.FC = () => {
       {/* Top Floating Pill Navigation Bar (custom draggable title bar) */}
       <header className="app-drag grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 pt-3.5 pb-3 select-none">
         <div className="flex items-center gap-2.5 justify-self-start">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground text-sm font-bold transition-transform duration-200 ease-[var(--ease-editorial)] hover:scale-105">
-            m
+          <div className="-my-1.5 flex h-12 w-12 items-center justify-center overflow-visible">
+            <img
+              src={mydasLogoUrl}
+              alt="mydas logo"
+              draggable={false}
+              className="h-12 w-12 origin-center scale-[1.35] object-contain -translate-y-1 drop-shadow-[0_2px_10px_rgba(218,165,32,0.34)] transition-transform duration-200 ease-[var(--ease-editorial)] hover:scale-[1.45]"
+            />
           </div>
-          <span className="text-base font-semibold tracking-tight">mydas</span>
+          <span className="text-lg font-semibold tracking-tight">mydas</span>
         </div>
 
         {/* Centered floating pill bar with sliding active indicator */}
@@ -461,7 +475,7 @@ export const App: React.FC = () => {
             {railPill.h > 0 && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1.5 h-10 w-10 rounded-full bg-accent shadow-[var(--shadow-accent-glow)]"
+                className="pointer-events-none absolute top-0 left-1.5 h-10 w-10 rounded-full bg-accent shadow-[var(--shadow-accent-glow)]"
                 style={{
                   transform: `translate3d(0, ${railPill.y}px, 0)`,
                   transition: railPill.ready
@@ -509,7 +523,7 @@ export const App: React.FC = () => {
         </aside>
 
         <main ref={mainScrollRef} className="min-w-0 flex-1 overflow-y-auto pt-1 pr-1 pb-2">
-          <div key={renderedTab} data-phase={pagePhase} className="page-stage mx-auto max-w-7xl">
+          <div key={renderedTab} data-phase={pagePhase} className="page-stage mx-auto w-full max-w-[1680px]">
             {renderedTab === 'dashboard' && enabledModules.dashboard && (
               <DashboardView
                 period={period}
@@ -537,6 +551,15 @@ export const App: React.FC = () => {
                 refreshToken={refreshToken}
                 onNotify={notify}
                 onDataChanged={bumpRefresh}
+              />
+            )}
+            {renderedTab === 'wallet' && (
+              <WalletView
+                currency={currency}
+                refreshToken={refreshToken}
+                onOpenQuickEntry={() => setQuickEntryOpen(true)}
+                onNavigate={navigateTab}
+                onNotify={notify}
               />
             )}
             {renderedTab === 'settings' && (
