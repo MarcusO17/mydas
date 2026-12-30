@@ -138,6 +138,19 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.handle(
+    'mydas:completePayee',
+    async (event, query: unknown, limit?: unknown) => {
+      assertValidSender(event);
+      if (!sdk || typeof query !== 'string') return [];
+      const safeLimit =
+        typeof limit === 'number' && Number.isFinite(limit)
+          ? Math.max(1, Math.min(20, Math.floor(limit)))
+          : 6;
+      return sdk.completePayee(query, safeLimit);
+    },
+  );
+
   ipcMain.handle('mydas:backup:export', async (event) => {
     try {
       assertValidSender(event);

@@ -4,7 +4,7 @@ import type { LedgerEvent, NewLedgerEvent } from '@mydas/core';
 import { generateUlid } from '@mydas/core';
 import { JsonlLedgerLog } from './jsonl.js';
 import { SqliteIndex } from './sqlite-index.js';
-import type { EntrySuggestion, SuggestEntryInput } from './autofill/index.js';
+import type { EntrySuggestion, PayeeCompletionOption, SuggestEntryInput } from './autofill/index.js';
 
 export interface MydasStoreOptions {
   /** Directory containing ledger.jsonl and index.sqlite (defaults to ./data). */
@@ -100,6 +100,11 @@ export class MydasStore {
   /** Predicts category, account, tags, and suggestedAmount via the 3-tier autofill index. */
   suggestEntry(input: SuggestEntryInput): EntrySuggestion | null {
     return this.index.suggestEntry(input);
+  }
+
+  /** Returns frecency-ranked payee completions for Quick Entry autocomplete. */
+  completePayee(query: string, limit = 6): PayeeCompletionOption[] {
+    return this.index.completePayee(query, limit);
   }
 
   close(): void {

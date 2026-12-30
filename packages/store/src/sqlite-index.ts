@@ -4,11 +4,13 @@ import Database from 'better-sqlite3';
 import { getCategoryPrefix, isValidDecimalString, toDecimal } from '@mydas/core';
 import type { LedgerEvent } from '@mydas/core';
 import {
+  getPayeeCompletions,
   groupMerchant,
   suggestEntry as runSuggestEntry,
   trainMerchantClassifier,
   type ClassifierSample,
   type EntrySuggestion,
+  type PayeeCompletionOption,
   type SerializedClassifierModel,
   type SuggestEntryInput,
 } from './autofill/index.js';
@@ -614,6 +616,11 @@ export class SqliteIndex {
       }
     }
     return runSuggestEntry(this.db, input, this.cachedModel);
+  }
+
+  /** Returns frecency-ranked payee completions for inline ghost text & dropdown autocomplete. */
+  completePayee(query: string, limit = 6): PayeeCompletionOption[] {
+    return getPayeeCompletions(this.db, query, { limit });
   }
 
   private insertEventInternal(event: LedgerEvent): number {

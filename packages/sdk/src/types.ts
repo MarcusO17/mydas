@@ -1,6 +1,7 @@
 import type { AccountDefinition, AccountKind, LedgerEvent, NewLedgerEvent, Posting } from '@mydas/core';
 import type {
   EntrySuggestion,
+  PayeeCompletionOption,
   RankedCategoryPrediction,
   SuggestEntryInput,
   SuggestionSource,
@@ -256,12 +257,14 @@ export interface MydasIpcApi {
   ) => Promise<ViewQueryResult<T>>;
   rebuildIndex: () => Promise<{ eventCount: number; postingCount: number; durationMs: number }>;
   suggestEntry: (input: SuggestEntryInput) => Promise<EntrySuggestion | null>;
+  completePayee: (query: string, limit?: number) => Promise<PayeeCompletionOption[]>;
 }
 
 export type {
   AccountDefinition,
   AccountKind,
   EntrySuggestion,
+  PayeeCompletionOption,
   RankedCategoryPrediction,
   SuggestEntryInput,
   SuggestionSource,

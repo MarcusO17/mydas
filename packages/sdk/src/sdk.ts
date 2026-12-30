@@ -14,6 +14,7 @@ import {
 import type {
   EntrySuggestion,
   MydasStore,
+  PayeeCompletionOption,
   RebuildResult,
   SuggestEntryInput,
 } from '@mydas/store';
@@ -385,6 +386,11 @@ export class MydasSdk {
   /** Sub-millisecond 3-tier auto-fill suggestion lookup for Quick Entry. */
   suggestEntry(input: SuggestEntryInput): EntrySuggestion | null {
     return this.store.suggestEntry(input);
+  }
+
+  /** Returns frecency-ranked payee completions for Quick Entry autocomplete. */
+  completePayee(query: string, limit = 6): PayeeCompletionOption[] {
+    return this.store.completePayee(query, limit);
   }
 
   /** Executes a published view query with exact decimal arithmetic. */

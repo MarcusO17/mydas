@@ -5,10 +5,6 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
-  CreditCard,
-  Landmark,
-  PiggyBank,
-  Wallet,
 } from 'lucide-react';
 import { formatPeriodLabel, shiftPeriod } from '@mydas/module-planning';
 import { COMMON_CURRENCIES } from '@mydas/module-tracking';
@@ -32,6 +28,8 @@ import {
 import { cn, formatCategoryLabel } from '@/lib/utils';
 import { mydas, peekCachedView } from '../api';
 import { CashflowChart, SpendingDonutChart } from '../components/Charts';
+import { BrandLogo } from '../components/PaymentCard';
+import { resolveCardNetwork, resolvePaymentBrand } from '@/lib/payment-brands';
 
 interface DashboardViewProps {
   period: string;
@@ -41,20 +39,6 @@ interface DashboardViewProps {
   refreshToken: number;
   onOpenQuickEntry: () => void;
   onNavigate: (tab: 'dashboard' | 'tracking' | 'budgeting' | 'settings') => void;
-}
-
-function accountIcon(kind: AccountDefinition['kind']) {
-  switch (kind) {
-    case 'credit_card':
-      return <CreditCard className="h-3.5 w-3.5" strokeWidth={1.75} />;
-    case 'savings':
-      return <PiggyBank className="h-3.5 w-3.5" strokeWidth={1.75} />;
-    case 'ewallet':
-    case 'cash':
-      return <Wallet className="h-3.5 w-3.5" strokeWidth={1.75} />;
-    default:
-      return <Landmark className="h-3.5 w-3.5" strokeWidth={1.75} />;
-  }
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -464,23 +448,93 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {accounts.map((acc) => {
                   const bal = acc.currentBalance ?? '0.00';
                   const isNeg = Number(bal) < 0;
+                  const isCard = acc.kind === 'credit_card';
+                  const isCash = acc.kind === 'cash';
+                  const isWallet = acc.kind === 'ewallet';
+                  const isBank = acc.kind === 'checking' || acc.kind === 'savings';
+                  const brand =
+                    isCash || acc.kind === 'investment' || acc.kind === 'other'
+                      ? null
+                      : resolvePaymentBrand(acc.institution, acc.label);
+                  const network = isCard ? resolveCardNetwork(acc.label, acc.institution) : null;
                   return (
                     <div
                       key={acc.account}
-                      className="float-mini flex flex-col justify-between rounded-md border border-transparent bg-card-elevated p-3.5 hover:border-border-strong"
+                      className={cn(
+                        'float-mini relative flex flex-col justify-between overflow-hidden border p-3.5 hover:border-border-strong',
+                        isCard
+                          ? 'rounded-[14px] border-white/10 text-white'
+                          : isCash
+                            ? 'rounded-[10px] border-dashed border-inflow/35 bg-card-elevated'
+                            : isWallet
+                              ? 'rounded-[20px] border-border bg-card-elevated'
+                              : 'rounded-[14px] border-transparent bg-card-elevated',
+                      )}
+                      style={
+                        isCard
+                          ? {
+                              background:
+                                brand?.gradient ??
+                                'linear-gradient(135deg, #21242B 0%, #16181C 100%)',
+                            }
+                          : undefined
+                      }
                     >
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        {accountIcon(acc.kind)}
-                        <span className="font-mono text-[10px]">
-                          {acc.last4 ? `••${acc.last4}` : acc.currency}
-                        </span>
+                      {isBank && (
+                        <div
+                          className="pointer-events-none absolute inset-x-0 top-0 h-1"
+                          style={{
+                            background:
+                              brand?.gradient ??
+                              'linear-gradient(90deg, var(--accent), var(--savings))',
+                          }}
+                        />
+                      )}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <BrandLogo
+                          institution={acc.institution}
+                          label={acc.label}
+                          kind={acc.kind}
+                          size="sm"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          {network?.iconUrl && (
+                            <img
+                              src={network.iconUrl}
+                              alt={network.name}
+                              draggable={false}
+                              className="h-3.5 w-auto object-contain opacity-90"
+                            />
+                          )}
+                          <span
+                            className={cn(
+                              'font-mono text-[10px]',
+                              isCard ? 'text-white/65' : 'text-muted-foreground',
+                            )}
+                          >
+                            {acc.last4 ? `••${acc.last4}` : acc.currency}
+                          </span>
+                        </div>
                       </div>
                       <div className="mt-4">
-                        <div className="truncate text-[11px] text-muted-foreground">{acc.label}</div>
+                        <div
+                          className={cn(
+                            'truncate text-[11px]',
+                            isCard ? 'text-white/65' : 'text-muted-foreground',
+                          )}
+                        >
+                          {acc.label}
+                        </div>
                         <div
                           className={cn(
                             'kpi-value mt-0.5 text-sm',
-                            isNeg ? 'text-outflow' : 'text-foreground',
+                            isCard
+                              ? isNeg
+                                ? 'text-[#F68B96]'
+                                : 'text-white'
+                              : isNeg
+                                ? 'text-outflow'
+                                : 'text-foreground',
                           )}
                         >
                           {bal}

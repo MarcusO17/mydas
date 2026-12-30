@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   MydasStore,
   cleanMerchant,
+  getPayeeCompletions,
   groupMerchant,
   predictMerchantClassifier,
   trainMerchantClassifier,
@@ -212,6 +213,63 @@ describe('3-tier autofill lookup & rebuild', () => {
     expect(hit?.category).toBe('savings:stock-portfolio');
     expect(hit!.confidence).toBeGreaterThanOrEqual(0.85);
     expect(hit?.suggestedAmount).toBe('900.00');
+
+    store.close();
+  });
+});
+
+describe('getPayeeCompletions (Ghost Text + Frecency Dropdown)', () => {
+  it('preserves casing, ranks prefix first, ignores voided/system rows', () => {
+    const dataDir = createTempDir();
+    const store = new MydasStore({ dataDir });
+    const sdk = new MydasSdk(store);
+    const rec = (date: string, payee: string, cat: string, amt: string, tags?: string[]) =>
+      sdk.write({
+        kind: 'record_transaction',
+        effectiveDate: date,
+        payee,
+        tags,
+        postings: [
+          { account: cat, amount: amt, currency: 'MYR' },
+          { account: 'assets:checking:main', amount: `-${amt}`, currency: 'MYR' },
+        ],
+      });
+
+    sdk.write({
+      kind: 'define_account',
+      account: 'assets:checking:main',
+      label: 'Main Checking',
+      accountKind: 'checking',
+      currency: 'MYR',
+      openingBalance: '5000.00',
+      openingBalanceDate: '2026-09-01',
+    });
+    rec('2026-10-01', 'zus coffee', 'expenses:dining-out', '11.00', ['coffee']);
+    rec('2026-10-12', 'ZUS Coffee', 'expenses:dining-out', '14.00', ['coffee', 'work']);
+    rec('2026-10-10', '99 Speedmart', 'expenses:groceries', '32.40');
+    rec('2026-10-11', 'FSM VWRA', 'savings:stock-portfolio', '900.00');
+    rec('2026-10-13', 'Izumi Ramen', 'expenses:dining-out', '28.00');
+    const voided = rec('2026-10-14', 'Zul Mart', 'expenses:groceries', '50.00');
+    sdk.write({
+      kind: 'void_event',
+      targetEventId: voided.id,
+      effectiveDate: '2026-10-14',
+    });
+
+    const zu = sdk.completePayee('zu');
+    expect(zu.map((h) => h.value)).toEqual(['ZUS Coffee', 'Izumi Ramen']);
+    expect(zu[0].avgAmount).toBe(12.5);
+    expect(zu[0].category).toBe('expenses:dining-out');
+    expect(zu[0].account).toBe('assets:checking:main');
+    expect(zu[0].tags).toEqual(['coffee', 'work']);
+
+    const num = getPayeeCompletions(store.getDb(), '99');
+    expect(num.map((h) => h.value)).toEqual(['99 Speedmart']);
+
+    expect(sdk.completePayee('vwra').map((h) => h.value)).toEqual(['FSM VWRA']);
+    expect(
+      sdk.completePayee('').some((h) => h.value.toLowerCase() === 'opening balance'),
+    ).toBe(false);
 
     store.close();
   });

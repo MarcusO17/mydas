@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { formatCategoryLabel } from '@/lib/utils';
 import { mydas } from '../api';
+import { PayeeAutocomplete, type AutocompleteOption } from './PayeeAutocomplete';
 
 interface QuickEntryModalProps {
   open: boolean;
@@ -93,7 +94,9 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
   const [tagsTouched, setTagsTouched] = useState(false);
   const [accountTouched, setAccountTouched] = useState(false);
   const [suggestion, setSuggestion] = useState<EntrySuggestion | null>(null);
+  const [payeeOptions, setPayeeOptions] = useState<AutocompleteOption[]>([]);
   const suggestSeqRef = useRef(0);
+  const completeSeqRef = useRef(0);
 
   const categoryOptions = useMemo(() => {
     const merged = new Set<string>([
@@ -161,6 +164,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
     setTagsTouched(false);
     setAccountTouched(false);
     setSuggestion(null);
+    setPayeeOptions([]);
     setCurrency(defaultCurrency);
     setPostings([
       { account: 'expenses:food', amount: '', currency: defaultCurrency },
@@ -208,6 +212,22 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
       active = false;
     };
   }, [open, defaultCurrency]);
+
+  useEffect(() => {
+    if (!open) {
+      setPayeeOptions([]);
+      return;
+    }
+    const seq = ++completeSeqRef.current;
+    void mydas
+      .completePayee(payee, 6)
+      .then((rows) => {
+        if (seq === completeSeqRef.current) setPayeeOptions(rows);
+      })
+      .catch(() => {
+        if (seq === completeSeqRef.current) setPayeeOptions([]);
+      });
+  }, [open, payee]);
 
   useEffect(() => {
     if (!open || splitMode) {
@@ -448,11 +468,70 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
               <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-payee">
                 Payee / Details
               </label>
-              <Input
+              <PayeeAutocomplete
                 id="qe-payee"
-                placeholder="Merchant or counterparty (auto-fills type, category & amount)"
+                autoFocus
                 value={payee}
-                onChange={(e) => setPayee(e.target.value)}
+                onChange={setPayee}
+                options={payeeOptions}
+                currency={currency}
+                placeholder="Merchant or counterparty (Tab accepts ghost match)"
+                onAcceptOption={(opt) => {
+                  if (!splitMode) {
+                    setCategoryTouched(true);
+                    const lower = opt.category.trim().toLowerCase();
+                    if (lower.startsWith('income:')) setEntryType('income');
+                    else if (lower.startsWith('savings:') || lower.startsWith('funds:')) {
+                      setEntryType('savings');
+                    } else setEntryType('expenses');
+                    setCustomCategoryMode(false);
+                    setCategoryName(formatCategoryLabel(opt.category));
+                    if (
+                      !amountTouched &&
+                      (!amount.trim() || amountAutoFilled) &&
+                      opt.avgAmount > 0
+                    ) {
+                      setAmount(opt.avgAmount.toFixed(2));
+                      setAmountAutoFilled(true);
+                    }
+                    if (!accountTouched && opt.account) {
+                      const matched = accounts.find(
+                        (a) => a.account.toLowerCase() === opt.account!.toLowerCase(),
+                      );
+                      if (matched) {
+                        setOffsetAccount(matched.account);
+                        setCurrency(matched.currency);
+                      }
+                    }
+                    if (!tagsTouched && !tagsText.trim() && opt.tags && opt.tags.length > 0) {
+                      setTagsText(opt.tags.join(', '));
+                    }
+                  } else {
+                    const fmtAmt = opt.avgAmount > 0 ? opt.avgAmount.toFixed(2) : '';
+                    const isIncome = opt.category.trim().toLowerCase().startsWith('income:');
+                    setPostings((prev) =>
+                      prev.map((p, i) => {
+                        if (i === 0) {
+                          const nextAmt =
+                            !p.amount.trim() && fmtAmt
+                              ? isIncome
+                                ? `-${fmtAmt}`
+                                : fmtAmt
+                              : p.amount;
+                          return { ...p, account: opt.category, amount: nextAmt };
+                        }
+                        if (i === 1 && !p.amount.trim() && fmtAmt) {
+                          return {
+                            ...p,
+                            account: opt.account || p.account,
+                            amount: isIncome ? fmtAmt : `-${fmtAmt}`,
+                          };
+                        }
+                        return p;
+                      }),
+                    );
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (
                     e.key === 'Tab' &&
@@ -473,7 +552,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                     }
                   }
                 }}
-                autoFocus
               />
             </div>
           </div>

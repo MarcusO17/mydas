@@ -15,6 +15,7 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, 'dist/renderer'),
     emptyOutDir: true,
+    assetsInlineLimit: 0,
   },
   server: {
     port: 5173,

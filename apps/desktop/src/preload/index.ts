@@ -14,6 +14,8 @@ const api: MydasIpcApi = {
     ipcRenderer.invoke('mydas:queryView', view, params) as Promise<ViewQueryResult<T>>,
   rebuildIndex: () => ipcRenderer.invoke('mydas:rebuildIndex'),
   suggestEntry: (input: SuggestEntryInput) => ipcRenderer.invoke('mydas:suggestEntry', input),
+  completePayee: (query: string, limit?: number) =>
+    ipcRenderer.invoke('mydas:completePayee', query, limit),
 };
 
 const windowControls = {

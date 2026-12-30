@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Moon, RefreshCw, Sun } from 'lucide-react';
+import { Download, List, Moon, RefreshCw, Sun } from 'lucide-react';
 import { addDecimal, subDecimal } from '@mydas/core';
 import { COMMON_CURRENCIES } from '@mydas/module-tracking';
 import type { AccountDefinition, AccountKind } from '@mydas/sdk';
@@ -7,6 +7,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DatePicker } from '@/components/ui/date-picker';
+import { BrandLogo, CreditCardFan, PaymentCardVisual } from '@/components/PaymentCard';
+import { PAYMENT_BRANDS, resolvePaymentBrand } from '@/lib/payment-brands';
 import {
   Dialog,
   DialogContent,
@@ -112,6 +114,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [kind, setKind] = useState<AccountKind>('credit_card');
   const [accCurrency, setAccCurrency] = useState(currency);
   const [institution, setInstitution] = useState('');
+  const [customInstitutionMode, setCustomInstitutionMode] = useState(false);
   const [last4, setLast4] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
   const [openingBalanceDate, setOpeningBalanceDate] = useState(todayIso);
@@ -144,6 +147,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setEditingAccountPath(null);
     setLabel('');
     setInstitution('');
+    setCustomInstitutionMode(false);
     setLast4('');
     setOpeningBalance('');
     setOpeningBalanceDate(todayIso());
@@ -163,6 +167,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setKind(acc.kind);
     setAccCurrency(acc.currency);
     setInstitution(acc.institution ?? '');
+    const matchedBrand = resolvePaymentBrand(acc.institution);
+    setCustomInstitutionMode(Boolean(acc.institution && !matchedBrand));
     setLast4(acc.last4 ?? '');
     setOpeningBalance('');
     setCreditLimit(acc.creditLimit ?? '');
@@ -363,14 +369,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleSaveAccount} className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 xl:items-start">
+              <form onSubmit={handleSaveAccount} className="space-y-4 xl:col-span-8">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">Account Type</label>
                   <Select
                     value={kind}
                     disabled={Boolean(editingAccountPath)}
-                    onValueChange={(v) => setKind(v as AccountKind)}
+                    onValueChange={(v) => {
+                      const nextKind = v as AccountKind;
+                      setKind(nextKind);
+                      setCustomInstitutionMode(false);
+                      if (
+                        nextKind === 'cash' ||
+                        nextKind === 'investment' ||
+                        nextKind === 'other'
+                      ) {
+                        setInstitution('');
+                      } else {
+                        const existingBrand = resolvePaymentBrand(institution);
+                        const expectedCategory = nextKind === 'ewallet' ? 'ewallet' : 'bank';
+                        if (existingBrand && existingBrand.category !== expectedCategory) {
+                          setInstitution('');
+                        }
+                      }
+                    }}
                   >
                     <SelectTrigger>
                       <SelectValue />
@@ -428,14 +452,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ? 'Provider'
                           : kind === 'investment'
                             ? 'Brokerage'
-                            : 'Bank / Institution'}
+                            : kind === 'other'
+                              ? 'Institution'
+                              : 'Bank'}
                     </label>
-                    <Input
-                      id="acc-inst"
-                      placeholder={kind === 'ewallet' ? 'TNG Digital' : 'Maybank'}
-                      value={institution}
-                      onChange={(e) => setInstitution(e.target.value)}
-                    />
+                    {kind === 'investment' || kind === 'other' || customInstitutionMode ? (
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id="acc-inst"
+                          placeholder={
+                            kind === 'investment'
+                              ? 'e.g. FSMOne, Interactive Brokers'
+                              : kind === 'other'
+                                ? 'Optional institution'
+                                : kind === 'ewallet'
+                                  ? 'Custom e-wallet provider'
+                                  : 'Custom bank name'
+                          }
+                          value={institution}
+                          onChange={(e) => setInstitution(e.target.value)}
+                        />
+                        {kind !== 'investment' && kind !== 'other' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="shrink-0"
+                            title="Back to list"
+                            aria-label="Back to list"
+                            onClick={() => setCustomInstitutionMode(false)}
+                          >
+                            <List className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <Select
+                        value={
+                          PAYMENT_BRANDS.find(
+                            (b) =>
+                              b.category === (kind === 'ewallet' ? 'ewallet' : 'bank') &&
+                              b.id === resolvePaymentBrand(institution)?.id,
+                          )?.name ?? ''
+                        }
+                        onValueChange={(val) => {
+                          if (val === '__custom__') {
+                            setInstitution('');
+                            setCustomInstitutionMode(true);
+                          } else {
+                            setInstitution(val);
+                            if (!editingAccountPath && !label.trim()) {
+                              setLabel(
+                                kind === 'credit_card'
+                                  ? `${val} Credit Card`
+                                  : kind === 'savings'
+                                    ? `${val} Savings`
+                                    : val,
+                              );
+                            }
+                          }
+                        }}
+                      >
+                        <SelectTrigger id="acc-inst">
+                          <SelectValue
+                            placeholder={kind === 'ewallet' ? 'Select e-wallet' : 'Select bank'}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PAYMENT_BRANDS.filter((b) =>
+                            kind === 'ewallet' ? b.category === 'ewallet' : b.category === 'bank',
+                          ).map((brand) => (
+                            <SelectItem key={brand.id} value={brand.name}>
+                              <span className="inline-flex items-center gap-2">
+                                <img
+                                  src={brand.iconUrl}
+                                  alt={brand.name}
+                                  draggable={false}
+                                  className="h-4 w-4 shrink-0 rounded-[4px] bg-white/95 object-contain p-[1px]"
+                                />
+                                <span>{brand.name}</span>
+                              </span>
+                            </SelectItem>
+                          ))}
+                          <SelectItem value="__custom__">Custom / Other…</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
                   </div>
                 )}
 
@@ -632,93 +734,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {saving ? 'Saving…' : editingAccountPath ? 'Save Changes' : '+ Add Account'}
                 </Button>
               </div>
-            </form>
+              </form>
+
+              {/* Live Type-Specific Preview */}
+              <div className="flex flex-col items-center justify-center gap-2 xl:col-span-4 xl:pt-2">
+                <PaymentCardVisual
+                  label={label}
+                  kind={kind}
+                  currency={accCurrency}
+                  institution={institution}
+                  last4={last4}
+                  balance={
+                    editingAccountPath
+                      ? (accounts.find((a) => a.account === editingAccountPath)?.currentBalance ??
+                        '0.00')
+                      : openingBalance.trim() || '0.00'
+                  }
+                  creditLimit={kind === 'credit_card' ? creditLimit : undefined}
+                  interestRate={kind === 'savings' ? interestRate : undefined}
+                  goalAmount={kind === 'savings' ? goalAmount : undefined}
+                />
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  {kind === 'credit_card'
+                    ? 'Credit Card preview'
+                    : kind === 'ewallet'
+                      ? 'E-Wallet pass preview'
+                      : kind === 'cash'
+                        ? 'Cash note preview'
+                        : kind === 'investment'
+                          ? 'Investment portfolio preview'
+                          : kind === 'other'
+                            ? 'Account preview'
+                            : `${ACCOUNT_KIND_LABELS[kind]} preview`}
+                </span>
+              </div>
+            </div>
           </CardContent>
         </Card>
 
         {creditCards.length > 0 && (
           <div className="space-y-3">
-            <h2 className="text-sm font-semibold">Credit Cards</h2>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {creditCards.map((card) => {
-                const balNum = Number(card.currentBalance ?? '0');
-                const owedNum = balNum < 0 ? Math.abs(balNum) : 0;
-                const limitNum = card.creditLimit ? Number(card.creditLimit) : 0;
-                const utilPct = limitNum > 0 ? Math.min(100, (owedNum / limitNum) * 100) : 0;
-                return (
-                  <Card key={card.account} className="p-5">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="text-sm font-semibold">{card.label}</div>
-                        <div className="font-mono text-[11px] text-muted-foreground">
-                          {card.institution || 'Credit Card'}
-                          {card.last4 ? ` · •••• ${card.last4}` : ''}
-                        </div>
-                      </div>
-                      <Badge variant="secondary">{card.currency}</Badge>
-                    </div>
-
-                    <div className="mt-4 flex items-end justify-between">
-                      <div>
-                        <div className="text-[11px] text-muted-foreground">Balance Owed</div>
-                        <div className="font-mono text-xl font-semibold tabular-nums text-outflow">
-                          {owedNum.toFixed(2)}
-                        </div>
-                      </div>
-                      {card.creditLimit && (
-                        <div className="text-right">
-                          <div className="text-[11px] text-muted-foreground">Available</div>
-                          <div className="font-mono text-base font-medium tabular-nums text-inflow">
-                            {card.availableCredit ?? card.creditLimit}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {limitNum > 0 && (
-                      <>
-                        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            className={cn(
-                              'progress-fill h-full rounded-full',
-                              utilPct >= 75 ? 'bg-outflow' : 'bg-inflow',
-                            )}
-                            style={{ width: `${Math.max(utilPct, owedNum > 0 ? 2 : 0)}%` }}
-                          />
-                        </div>
-                        <div className="mt-1.5 font-mono text-[10.5px] text-muted-foreground">
-                          Limit {card.creditLimit} {card.currency} · {utilPct.toFixed(1)}% utilized
-                        </div>
-                      </>
-                    )}
-
-                    <div className="mt-3 flex items-center justify-between border-t pt-3">
-                      <span className="font-mono text-[10.5px] text-muted-foreground">
-                        {card.statementDay ? `Stmt day ${card.statementDay}` : 'No stmt day'}
-                        {card.dueDay ? ` · Due day ${card.dueDay}` : ''}
-                        {card.apr ? ` · ${card.apr}% APR` : ''}
-                      </span>
-                      <div className="flex gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setReconciling(card);
-                            setReconcileTarget(owedNum.toFixed(2));
-                            setReconcileDate(todayIso());
-                          }}
-                        >
-                          Adjust
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => startEdit(card)}>
-                          Edit
-                        </Button>
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Credit Cards</h2>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                Hover or click a card to fan &amp; inspect
+              </span>
             </div>
+            <CreditCardFan
+              cards={creditCards}
+              onAdjust={(card, owed) => {
+                setReconciling(card);
+                setReconcileTarget(owed);
+                setReconcileDate(todayIso());
+              }}
+              onEdit={startEdit}
+            />
           </div>
         )}
 
@@ -747,7 +817,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   return (
                     <TableRow key={acc.account}>
                       <TableCell>
-                        <div className="font-medium">{acc.label}</div>
+                        <div className="flex items-center gap-2.5">
+                          <BrandLogo
+                            institution={acc.institution}
+                            label={acc.label}
+                            kind={acc.kind}
+                            size="sm"
+                          />
+                          <div className="font-medium">{acc.label}</div>
+                        </div>
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary">

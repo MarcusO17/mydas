@@ -63,4 +63,10 @@ export const mydas: MydasIpcApi = {
     }
     return window.mydas.suggestEntry(input);
   },
+  async completePayee(query, limit) {
+    if (!window.mydas?.completePayee) {
+      return [];
+    }
+    return window.mydas.completePayee(query, limit);
+  },
 };

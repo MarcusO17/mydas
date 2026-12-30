@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type { MydasIpcApi } from '@mydas/sdk';
 
 export interface MydasWindowControls {

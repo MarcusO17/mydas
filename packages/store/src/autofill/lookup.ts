@@ -31,6 +31,15 @@ export interface EntrySuggestion {
   alternatives: RankedCategoryPrediction[];
 }
 
+export interface PayeeCompletionOption {
+  value: string;       // Display payee preserving latest user casing, e.g. "ZUS Coffee", "FSM VWRA"
+  category: string;    // Canonical category path, e.g. "expenses:dining-out"
+  avgAmount: number;   // Rounded 2-decimal mean positive amount, e.g. 12.5
+  score: number;       // Frecency + match-tier score
+  account?: string;    // Most recent offset account path, e.g. "assets:checking:main"
+  tags?: string[];     // Most recent tags
+}
+
 interface MerchantGroupRow {
   canonical_merchant: string;
   account: string;
@@ -322,4 +331,183 @@ export function suggestEntry(
     source: 'classifier',
     alternatives: preds,
   };
+}
+
+/**
+ * Returns frecency-ranked payee completions for inline ghost text and dropdown autocomplete.
+ * Preserves the user's latest display casing (e.g. "ZUS Coffee", "99 Speedmart", "FSM VWRA")
+ * and prioritizes prefix matches so ghost-text completion engages reliably.
+ */
+export function getPayeeCompletions(
+  db: Database.Database,
+  query: string,
+  opts?: { limit?: number; referenceDate?: string },
+): PayeeCompletionOption[] {
+  const limit = Math.max(1, Math.min(20, opts?.limit ?? 6));
+  const rawRows = db
+    .prepare(`
+      SELECT e.id AS event_id, e.effective_date, e.payee, e.tags_json, p.account, p.amount
+      FROM events e
+      JOIN postings p ON p.event_id = e.id
+      WHERE e.is_voided = 0
+        AND e.type IN ('transaction', 'correction')
+        AND e.payee IS NOT NULL
+        AND trim(e.payee) != ''
+      ORDER BY e.effective_date ASC, e.id ASC, p.id ASC
+    `)
+    .all() as Array<{
+    event_id: string;
+    effective_date: string;
+    payee: string;
+    tags_json: string;
+    account: string;
+    amount: string;
+  }>;
+
+  const eventMap = new Map<
+    string,
+    {
+      effectiveDate: string;
+      payee: string;
+      tags: string[];
+      postings: Array<{ account: string; amount: string }>;
+    }
+  >();
+
+  for (const r of rawRows) {
+    let ev = eventMap.get(r.event_id);
+    if (!ev) {
+      ev = {
+        effectiveDate: r.effective_date,
+        payee: r.payee,
+        tags: parseTags(r.tags_json),
+        postings: [],
+      };
+      eventMap.set(r.event_id, ev);
+    }
+    ev.postings.push({ account: r.account, amount: r.amount });
+  }
+
+  interface PayeeAccum {
+    value: string;
+    lowerValue: string;
+    category: string;
+    account: string;
+    tags: string[];
+    lastDate: string;
+    txCount: number;
+    amountSum: number;
+  }
+
+  const byKey = new Map<string, PayeeAccum>();
+  let maxDateMs = 0;
+
+  for (const ev of eventMap.values()) {
+    const displayPayee = ev.payee.trim().replace(/\s+/g, ' ');
+    const lowerValue = displayPayee.toLowerCase();
+    if (!displayPayee || lowerValue === 'opening balance' || lowerValue === 'balance adjustment') {
+      continue;
+    }
+
+    const categoryPosting =
+      ev.postings.find((p) => p.account.toLowerCase().startsWith('expenses:')) ??
+      ev.postings.find((p) => p.account.toLowerCase().startsWith('income:')) ??
+      ev.postings.find((p) => p.account.toLowerCase().startsWith('savings:')) ??
+      ev.postings.find((p) => p.account.toLowerCase().startsWith('funds:'));
+    if (!categoryPosting) continue;
+
+    const offsetPosting = ev.postings.find((p) => {
+      const l = p.account.toLowerCase();
+      return l.startsWith('assets:') || l.startsWith('liabilities:');
+    });
+
+    const category = categoryPosting.account.trim().toLowerCase();
+    const account = offsetPosting ? offsetPosting.account.trim().toLowerCase() : '';
+    const amtNum = Math.abs(Number(categoryPosting.amount));
+    const validAmt = Number.isFinite(amtNum) ? amtNum : 0;
+
+    const dateMs = Date.parse(`${ev.effectiveDate}T00:00:00Z`);
+    if (Number.isFinite(dateMs) && dateMs > maxDateMs) {
+      maxDateMs = dateMs;
+    }
+
+    let acc = byKey.get(lowerValue);
+    if (!acc) {
+      acc = {
+        value: displayPayee,
+        lowerValue,
+        category,
+        account,
+        tags: ev.tags,
+        lastDate: ev.effectiveDate,
+        txCount: 0,
+        amountSum: 0,
+      };
+      byKey.set(lowerValue, acc);
+    }
+    acc.value = displayPayee;
+    acc.category = category;
+    acc.account = account;
+    acc.tags = ev.tags;
+    acc.lastDate = ev.effectiveDate;
+    acc.txCount += 1;
+    acc.amountSum += validAmt;
+  }
+
+  if (byKey.size === 0) return [];
+
+  const parsedRefMs = opts?.referenceDate
+    ? Date.parse(`${opts.referenceDate}T00:00:00Z`)
+    : Date.now();
+  const baseRefMs = Number.isFinite(parsedRefMs) ? parsedRefMs : Date.now();
+  const refMs = Math.max(baseRefMs, maxDateMs || baseRefMs);
+
+  const q = query.trim().replace(/\s+/g, ' ').toLowerCase();
+  const groupedQ = q.length >= 2 ? groupMerchant(q) : '';
+
+  const scored: Array<{ acc: PayeeAccum; rawScore: number }> = [];
+
+  for (const acc of byKey.values()) {
+    const lastDateMs = Date.parse(`${acc.lastDate}T00:00:00Z`);
+    const daysSince = Number.isFinite(lastDateMs)
+      ? Math.max(0, (refMs - lastDateMs) / 86400000)
+      : 0;
+    const recencyWeight = 1 / (1 + daysSince / 30);
+    const frecency = Math.pow(acc.txCount, 0.75) * (0.35 + 0.65 * recencyWeight);
+
+    let rawScore: number | null = null;
+    if (q.length === 0) {
+      rawScore = frecency;
+    } else if (acc.lowerValue.startsWith(q)) {
+      rawScore = 1000 + frecency;
+    } else if (acc.lowerValue.split(/[\s\-_/(),.]+/).some((w) => w.startsWith(q))) {
+      rawScore = 500 + frecency;
+    } else if (
+      acc.lowerValue.includes(q) ||
+      (groupedQ.length >= 2 && groupMerchant(acc.value).includes(groupedQ))
+    ) {
+      rawScore = 100 + frecency;
+    }
+
+    if (rawScore !== null) {
+      scored.push({ acc, rawScore });
+    }
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.rawScore - a.rawScore ||
+      b.acc.lastDate.localeCompare(a.acc.lastDate) ||
+      a.acc.value.localeCompare(b.acc.value),
+  );
+
+  return scored.slice(0, limit).map(({ acc, rawScore }) => ({
+    value: acc.value,
+    category: acc.category,
+    avgAmount:
+      acc.txCount > 0 ? Math.round((acc.amountSum / acc.txCount) * 100) / 100 : 0,
+    score: Math.round(rawScore * 10000) / 10000,
+    account: acc.account || undefined,
+    tags: acc.tags,
+  }));
 }
