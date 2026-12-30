@@ -196,3 +196,45 @@ The UI design system is decoupled from the product requirements and documented i
 3. **M3 — Core Modules (Tracking, Budgeting, Dashboard) *(Done)*:** Quick-entry modal (`Cmd/Ctrl + N`), backfill & void support, `v_ledger_entries`, monthly envelope editor (`v_budget_vs_actual`, `v_unbudgeted_spend`), KPI cards, inline SVG charts, Rebuild Index utility.
 4. **M4 — Formal Module Registry & Interpretation Lenses:** Codify the `MydasModule` interface (views, commands, lenses, UI slots) and move interpretation settings (late-income date shift, spillover, active vs. passive savings rate) into configurable lenses.
 5. **M5 — Mental-Model Modules & Importers:** Build reference modules (`funds`, `portfolio`, `net-worth`, `fire`, `loans`, regional tax packs) plus `.xlsx`/CSV import tooling to migrate existing spreadsheets cleanly into `data/ledger.jsonl`.
+
+---
+
+## 10. Autocomplete, Consolidation & Confidence (Deterministic — No LLM / External ML)
+
+`mydas` keeps Quick Entry (`^N`) fast and 100% offline using pure deterministic rules and lightweight in-process statistics over `data/ledger.jsonl` (**zero LLM calls, zero external ML models, zero hardcoded brand alias lists**):
+
+### 10.1 Generic Exclusion & Structural Noise Stripping
+Applied strictly at read time inside `packages/store/src/autofill/normalize.ts` (stored ledger rows are never modified):
+* **Excluded from autocomplete:** system payees (`Opening Balance`, `Balance Adjustment`), pure numbers (`"45"`), strings `< 2` chars, long sentence memos (`> 42` chars), multi-item dumps (`2+` `+` or `,` separators), and **stale payees** not seen for more than `180` days (configurable via `maxAgeDays`; they reappear automatically if recorded again).
+* **Universal noise stripped:** parenthetical notes (`(June)`, `(PAID!)`, `(OW: name)`), installment fractions (`1/6`, `2/6`), trailing `" - ..."` descriptors, trailing `" with ..."` / `" for ..."` suffixes, and trailing standalone month names.
+
+### 10.2 Self-Updating, Data-Driven Consolidation
+As you record transactions, `getPayeeCompletions` consolidates variants automatically from your actual ledger history:
+1. **Whitespace-collapsed grouping:** collapses case and spaces (e.g., `"Aunty Q"` and `"AuntyQ"`, `"Brew House"` and `"Brewhouse"` automatically merge).
+2. **Automatic prefix folding:** if a first-word token (length `>= 3`) already exists as its own standalone payee (e.g., `"Shopee"` alongside `"Shopee Mall"`), or if a first-word token (length `>= 4`) appears across `>= 2` distinct payees with `>= 60%` dominant-category agreement, longer variants fold into that single head label automatically. No brand names are hardcoded.
+
+### 10.3 Confidence Scoring (`0.00–1.00`)
+* **Dropdown autocomplete (`getPayeeCompletions`):** deterministic score combining:
+  * **Match strength:** prefix (`1.00`), word-boundary prefix (`0.72`), substring (`0.45`).
+  * **Recency weight:** `1 / (1 + daysSince / 30)`.
+  * **Category agreement:** fraction of transactions in the consolidated group sharing its dominant category (`0.00–1.00`).
+  * Formula: `confidence = clamp01(matchStrength * (0.55 + 0.25 * categoryAgreement + 0.20 * recencyWeight))`.
+* **3-tier category suggestion (`suggestEntry`):**
+  1. **Tier 1 (`exact`):** exact normalized merchant + account hit (`0.99`, or `0.95` cross-account).
+  2. **Tier 2 (`trigram`):** SQLite FTS5 trigram lookup + Sørensen–Dice bigram similarity (`>= 0.72`, guarded for length `>= 3`).
+  3. **Tier 3 (`classifier`):** lightweight, locally trained feature-hashed logistic regression trained from your own ledger events inside `index.sqlite` (rebuilt deterministically from `ledger.jsonl`; zero external models or network calls).
+
+---
+
+## 11. PDF Statement Store & Local `statement-copilot` Architecture
+
+### 11.1 Content-Addressed Attachment Store *(Implemented)*
+* Raw PDFs are **never** stored inside SQLite or `ledger.jsonl`.
+* Imported PDFs are hashed with SHA-256 and stored at `data/attachments/<sha256[:2]>/<sha256>.pdf` (automatic deduplication & integrity verification).
+* `ledger.jsonl` records only an append-only `statement_attachment` event (`attachmentSha256`, `account`, `period`, `originalName`, `sizeBytes`).
+* `index.sqlite` projects a disposable `documents` table exposed via `v_statements`, powering the **Wallet → Statements & Reminders** list and live **Overview** missing-statement alerts.
+
+### 11.2 Planned Reconciliation Copilot (`modules/statement-copilot`)
+* **Deterministic extraction first:** `pdfjs-dist` `(x, y)` bounding-box row/column parser (plus local vision OCR fallback only when no selectable text layer exists) emitting a normalized statement IR verified with `decimal.js` checksums (`opening + inflows - outflows === closing`).
+* **Bounded local 2B–4B runtime (optional):** `node-llama-cpp` or managed local `llama-server` with strict GBNF / `zod` JSON Schema decoding and 4 read-only tools (`query_ledger_window`, `find_fuzzy_matches`, `check_recurring_expectations`, `emit_reconciliation_report`).
+* **Propose-only contract:** never mutates `ledger.jsonl` silently; presents exceptions, transfer/fee pairings, and missing entries for explicit user approval.

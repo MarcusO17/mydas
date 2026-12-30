@@ -26,9 +26,12 @@ import type {
   BudgetVsActualRow,
   CategoryBreakdownRow,
   DashboardKpis,
+  FundSummaryRow,
   LedgerEntryRow,
   MonthlyCashflowRow,
+  ReceivableSummaryRow,
   SpendingTrendRow,
+  StatementRecord,
   UnbudgetedSpendRow,
   ViewName,
   ViewQueryParams,
@@ -372,6 +375,26 @@ export class MydasSdk {
         });
       }
 
+      case 'attach_statement': {
+        const account = command.account.trim().toLowerCase();
+        const period = command.period.trim();
+        const sha256 = command.attachmentSha256.trim().toLowerCase();
+        return this.store.append({
+          id: generateUlid(),
+          effectiveDate: command.effectiveDate?.trim() || todayIso(),
+          type: 'statement_attachment',
+          narration: `Attached statement ${command.originalName} (${period}) for ${account}`,
+          postings: [],
+          meta: {
+            account,
+            period,
+            attachmentSha256: sha256,
+            originalName: command.originalName.trim(),
+            sizeBytes: String(command.sizeBytes),
+          },
+        });
+      }
+
       case 'raw_event': {
         return this.store.append(command.event);
       }
@@ -416,6 +439,12 @@ export class MydasSdk {
         return this.queryAccounts(params) as ViewQueryResult<T>;
       case 'v_annual_budget_plan':
         return this.queryAnnualBudgetPlan(params) as ViewQueryResult<T>;
+      case 'v_funds':
+        return this.queryFunds(params) as ViewQueryResult<T>;
+      case 'v_receivables':
+        return this.queryReceivables(params) as ViewQueryResult<T>;
+      case 'v_statements':
+        return this.queryStatements(params) as ViewQueryResult<T>;
       default:
         throw new Error(`Unknown published view: ${String(view)}`);
     }
@@ -538,7 +567,16 @@ export class MydasSdk {
     if (!params.includeVoided) {
       conditions.push('e.is_voided = 0');
     }
-    if (params.period) {
+    if (params.startPeriod || params.endPeriod) {
+      if (params.startPeriod) {
+        conditions.push('e.period >= ?');
+        args.push(params.startPeriod);
+      }
+      if (params.endPeriod) {
+        conditions.push('e.period <= ?');
+        args.push(params.endPeriod);
+      }
+    } else if (params.period) {
       conditions.push('e.period = ?');
       args.push(params.period);
     }
@@ -553,6 +591,7 @@ export class MydasSdk {
         e.payee,
         e.narration,
         e.tags_json,
+        e.meta_json,
         e.is_voided,
         e.replaced_by,
         p.account,
@@ -573,6 +612,7 @@ export class MydasSdk {
       payee: string | null;
       narration: string | null;
       tags_json: string;
+      meta_json: string | null;
       is_voided: number;
       replaced_by: string | null;
       account: string | null;
@@ -602,6 +642,17 @@ export class MydasSdk {
         } catch {
           tags = [];
         }
+        let fund: string | undefined;
+        if (r.meta_json) {
+          try {
+            const meta = JSON.parse(r.meta_json) as Record<string, unknown>;
+            if (typeof meta.fund === 'string' && meta.fund.trim()) {
+              fund = meta.fund.trim().toLowerCase();
+            }
+          } catch {
+            fund = undefined;
+          }
+        }
         entry = {
           eventId: r.event_id,
           date: r.posted_date,
@@ -622,6 +673,7 @@ export class MydasSdk {
           paymentAccount: '',
           paymentAccountLabel: '',
           runningBalance: '0.00',
+          fund,
         };
         map.set(r.event_id, entry);
       }
@@ -635,16 +687,30 @@ export class MydasSdk {
     }
 
     let entries = Array.from(map.values()).map((entry) => {
+      const isExplicitTransfer = entry.tags.includes('transfer');
+      const allFundOrSavings =
+        entry.postings.length >= 2 &&
+        entry.postings.every((p) => {
+          const l = p.account.toLowerCase();
+          return l.startsWith('funds:') || l.startsWith('savings:');
+        });
       const primary =
-        entry.postings.find((p) => p.account.toLowerCase().startsWith('expenses:')) ??
-        entry.postings.find((p) => p.account.toLowerCase().startsWith('income:')) ??
-        entry.postings.find((p) => p.account.toLowerCase().startsWith('savings:')) ??
-        entry.postings.find((p) => p.account.toLowerCase().startsWith('funds:')) ??
-        entry.postings[0];
+        (isExplicitTransfer || allFundOrSavings
+          ? entry.postings[0]
+          : entry.postings.find((p) => p.account.toLowerCase().startsWith('expenses:')) ??
+            entry.postings.find((p) => p.account.toLowerCase().startsWith('income:')) ??
+            entry.postings.find((p) => p.account.toLowerCase().startsWith('savings:')) ??
+            entry.postings.find((p) => p.account.toLowerCase().startsWith('funds:')) ??
+            entry.postings[0]);
       if (primary) {
         entry.primaryAccount = primary.account;
-        entry.entryType = deriveEntryType(primary.account);
-        entry.categoryLabel = formatAccountSegmentLabel(primary.account);
+        entry.entryType =
+          isExplicitTransfer || allFundOrSavings ? 'Transfer' : deriveEntryType(primary.account);
+        entry.categoryLabel =
+          isExplicitTransfer || allFundOrSavings
+            ? accountLabels.get(primary.account.toLowerCase()) ??
+              formatAccountSegmentLabel(primary.account)
+            : formatAccountSegmentLabel(primary.account);
         entry.primaryAmount = toDecimal(primary.amount).toFixed(2);
         entry.primaryCurrency = primary.currency;
       }
@@ -731,14 +797,32 @@ export class MydasSdk {
   }
 
   private getActualsByCategoryPrefix(
-    period: string,
+    range: { period?: string; startPeriod?: string; endPeriod?: string },
     currencyFilter?: string,
   ): Map<string, { category: string; currency: string; sum: Decimal; txIds: Set<string> }> {
     const db = this.store.getDb();
-    const args: unknown[] = [period];
-    let curClause = '';
+    const conditions: string[] = [
+      'e.is_voided = 0',
+      "e.type IN ('transaction', 'correction')",
+    ];
+    const args: unknown[] = [];
+
+    if (range.startPeriod || range.endPeriod) {
+      if (range.startPeriod) {
+        conditions.push('p.period >= ?');
+        args.push(range.startPeriod);
+      }
+      if (range.endPeriod) {
+        conditions.push('p.period <= ?');
+        args.push(range.endPeriod);
+      }
+    } else {
+      conditions.push('p.period = ?');
+      args.push(range.period ?? currentPeriod());
+    }
+
     if (currencyFilter) {
-      curClause = 'AND p.currency = ?';
+      conditions.push('p.currency = ?');
       args.push(currencyFilter.toUpperCase());
     }
 
@@ -747,10 +831,7 @@ export class MydasSdk {
         SELECT p.category_prefix AS category, p.currency, p.amount, p.event_id
         FROM postings p
         JOIN events e ON e.id = p.event_id
-        WHERE e.is_voided = 0
-          AND e.type IN ('transaction', 'correction')
-          AND p.period = ?
-          ${curClause}
+        WHERE ${conditions.join(' AND ')}
       `)
       .all(...args) as Array<{
       category: string;
@@ -782,10 +863,10 @@ export class MydasSdk {
   }
 
   private getExpenseActualsByCategory(
-    period: string,
+    range: { period?: string; startPeriod?: string; endPeriod?: string },
     currencyFilter?: string,
   ): Map<string, { category: string; currency: string; sum: Decimal; txIds: Set<string> }> {
-    const all = this.getActualsByCategoryPrefix(period, currencyFilter);
+    const all = this.getActualsByCategoryPrefix(range, currencyFilter);
     const out = new Map<
       string,
       { category: string; currency: string; sum: Decimal; txIds: Set<string> }
@@ -800,19 +881,36 @@ export class MydasSdk {
 
   private queryBudgetVsActual(params: ViewQueryParams): ViewQueryResult<BudgetVsActualRow> {
     const db = this.store.getDb();
-    const period = params.period ?? currentPeriod();
-    const args: unknown[] = [period];
-    let curClause = '';
+    const hasRange = Boolean(params.startPeriod || params.endPeriod);
+    const periodLabel = hasRange
+      ? `${params.startPeriod ?? '…'}..${params.endPeriod ?? '…'}`
+      : (params.period ?? currentPeriod());
+
+    const conditions: string[] = [];
+    const args: unknown[] = [];
+    if (hasRange) {
+      if (params.startPeriod) {
+        conditions.push('period >= ?');
+        args.push(params.startPeriod);
+      }
+      if (params.endPeriod) {
+        conditions.push('period <= ?');
+        args.push(params.endPeriod);
+      }
+    } else {
+      conditions.push('period = ?');
+      args.push(params.period ?? currentPeriod());
+    }
     if (params.currency) {
-      curClause = 'AND currency = ?';
+      conditions.push('currency = ?');
       args.push(params.currency.toUpperCase());
     }
 
-    const targets = db
+    const targetsRaw = db
       .prepare(`
         SELECT period, category, currency, budgeted
         FROM v_budget_vs_actual
-        WHERE period = ? ${curClause}
+        ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
         ORDER BY category ASC, currency ASC
       `)
       .all(...args) as Array<{
@@ -822,7 +920,26 @@ export class MydasSdk {
       budgeted: string;
     }>;
 
-    const actuals = this.getActualsByCategoryPrefix(period, params.currency);
+    // Sum budget targets per (category, currency) across the selected range
+    const targetMap = new Map<
+      string,
+      { category: string; currency: string; budgetedDec: Decimal }
+    >();
+    for (const t of targetsRaw) {
+      const key = `${t.category}|${t.currency}`;
+      const existing = targetMap.get(key);
+      if (existing) {
+        existing.budgetedDec = existing.budgetedDec.plus(toDecimal(t.budgeted));
+      } else {
+        targetMap.set(key, {
+          category: t.category,
+          currency: t.currency,
+          budgetedDec: toDecimal(t.budgeted),
+        });
+      }
+    }
+
+    const actuals = this.getActualsByCategoryPrefix(params, params.currency);
 
     const sectionOrder: Record<BudgetSection, number> = {
       income: 0,
@@ -830,13 +947,13 @@ export class MydasSdk {
       savings: 2,
     };
 
-    const rows: BudgetVsActualRow[] = targets
+    const rows: BudgetVsActualRow[] = Array.from(targetMap.values())
       .map((t) => {
         const section = classifyBudgetSection(t.category);
         const key = `${t.category}|${t.currency}`;
         const bucket = actuals.get(key);
         const actualDec = bucket ? bucket.sum.abs() : new Decimal(0);
-        const budgetedDec = toDecimal(t.budgeted);
+        const budgetedDec = t.budgetedDec;
         const diff = budgetedDec.minus(actualDec);
         const remainingDec = diff.gt(0) ? diff : new Decimal(0);
         const excessDec = actualDec.gt(budgetedDec)
@@ -845,7 +962,7 @@ export class MydasSdk {
         const percentUsed = computePercentUsed(actualDec.toFixed(2), budgetedDec.toFixed(2));
         return {
           section,
-          period: t.period,
+          period: periodLabel,
           category: t.category,
           currency: t.currency,
           budgeted: budgetedDec.toFixed(2),
@@ -1061,11 +1178,28 @@ export class MydasSdk {
 
   private queryUnbudgetedSpend(params: ViewQueryParams): ViewQueryResult<UnbudgetedSpendRow> {
     const db = this.store.getDb();
-    const period = params.period ?? currentPeriod();
-    const args: unknown[] = [period];
-    let curClause = '';
+    const hasRange = Boolean(params.startPeriod || params.endPeriod);
+    const periodLabel = hasRange
+      ? `${params.startPeriod ?? '…'}..${params.endPeriod ?? '…'}`
+      : (params.period ?? currentPeriod());
+
+    const conditions: string[] = [];
+    const args: unknown[] = [];
+    if (hasRange) {
+      if (params.startPeriod) {
+        conditions.push('period >= ?');
+        args.push(params.startPeriod);
+      }
+      if (params.endPeriod) {
+        conditions.push('period <= ?');
+        args.push(params.endPeriod);
+      }
+    } else {
+      conditions.push('period = ?');
+      args.push(params.period ?? currentPeriod());
+    }
     if (params.currency) {
-      curClause = 'AND currency = ?';
+      conditions.push('currency = ?');
       args.push(params.currency.toUpperCase());
     }
 
@@ -1073,7 +1207,7 @@ export class MydasSdk {
       .prepare(`
         SELECT period, category, currency, amount, event_id
         FROM v_unbudgeted_spend
-        WHERE period = ? ${curClause}
+        ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
       `)
       .all(...args) as Array<{
       period: string;
@@ -1105,7 +1239,7 @@ export class MydasSdk {
 
     const rows: UnbudgetedSpendRow[] = Array.from(map.values())
       .map((b) => ({
-        period,
+        period: periodLabel,
         category: b.category,
         currency: b.currency,
         actual: normalizeExpenseTotal(b.sum).toFixed(2),
@@ -1118,18 +1252,26 @@ export class MydasSdk {
 
   private queryMonthlyCashflow(params: ViewQueryParams): ViewQueryResult<MonthlyCashflowRow> {
     const db = this.store.getDb();
+    const conditions: string[] = [];
     const args: unknown[] = [];
-    let curClause = '';
     if (params.currency) {
-      curClause = 'WHERE currency = ?';
+      conditions.push('currency = ?');
       args.push(params.currency.toUpperCase());
+    }
+    if (params.startPeriod) {
+      conditions.push('period >= ?');
+      args.push(params.startPeriod);
+    }
+    if (params.endPeriod) {
+      conditions.push('period <= ?');
+      args.push(params.endPeriod);
     }
 
     const raw = db
       .prepare(`
         SELECT period, currency, account, amount
         FROM v_monthly_cashflow
-        ${curClause}
+        ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
         ORDER BY period ASC
       `)
       .all(...args) as Array<{
@@ -1184,8 +1326,11 @@ export class MydasSdk {
   private queryCategoryBreakdown(
     params: ViewQueryParams,
   ): ViewQueryResult<CategoryBreakdownRow> {
-    const period = params.period ?? currentPeriod();
-    const actuals = this.getExpenseActualsByCategory(period, params.currency);
+    const hasRange = Boolean(params.startPeriod || params.endPeriod);
+    const periodLabel = hasRange
+      ? `${params.startPeriod ?? '…'}..${params.endPeriod ?? '…'}`
+      : (params.period ?? currentPeriod());
+    const actuals = this.getExpenseActualsByCategory(params, params.currency);
 
     const items = Array.from(actuals.values()).map((b) => ({
       category: b.category,
@@ -1201,7 +1346,7 @@ export class MydasSdk {
     const rows: CategoryBreakdownRow[] = items
       .sort((a, b) => b.amountDec.comparedTo(a.amountDec))
       .map((item) => ({
-        period,
+        period: periodLabel,
         category: item.category,
         currency: item.currency,
         amount: item.amountDec.toFixed(2),
@@ -1258,19 +1403,38 @@ export class MydasSdk {
   }
 
   private queryDashboardKpis(params: ViewQueryParams): ViewQueryResult<DashboardKpis> {
-    const period = params.period ?? currentPeriod();
+    const hasRange = Boolean(params.startPeriod || params.endPeriod);
+    const period = hasRange
+      ? `${params.startPeriod ?? '…'}..${params.endPeriod ?? '…'}`
+      : (params.period ?? currentPeriod());
     const currency = params.currency?.toUpperCase() ?? 'MYR';
 
-    const cashflow = this.queryMonthlyCashflow({ currency }).rows.find(
-      (r) => r.period === period && r.currency === currency,
-    );
-    const income = cashflow?.income ?? '0.00';
-    const totalSpent = cashflow?.expenses ?? '0.00';
-    const netCashFlow = cashflow?.net ?? '0.00';
+    const matchingCashflow = hasRange
+      ? this.queryMonthlyCashflow({
+          currency,
+          startPeriod: params.startPeriod,
+          endPeriod: params.endPeriod,
+        }).rows
+      : this.queryMonthlyCashflow({ currency }).rows.filter(
+          (r) => r.period === period && r.currency === currency,
+        );
 
-    const budgets = this.queryBudgetVsActual({ period, currency }).rows.filter(
-      (b) => b.section === 'expenses',
-    );
+    let incomeDec = new Decimal(0);
+    let spentDec = new Decimal(0);
+    for (const r of matchingCashflow) {
+      incomeDec = incomeDec.plus(toDecimal(r.income));
+      spentDec = spentDec.plus(toDecimal(r.expenses));
+    }
+    const income = incomeDec.toFixed(2);
+    const totalSpent = spentDec.toFixed(2);
+    const netCashFlow = incomeDec.minus(spentDec).toFixed(2);
+
+    const budgets = this.queryBudgetVsActual({
+      period: hasRange ? undefined : period,
+      startPeriod: params.startPeriod,
+      endPeriod: params.endPeriod,
+      currency,
+    }).rows.filter((b) => b.section === 'expenses');
     let totalBudgeted = new Decimal(0);
     let budgetRemaining = new Decimal(0);
     for (const b of budgets) {
@@ -1278,8 +1442,18 @@ export class MydasSdk {
       budgetRemaining = budgetRemaining.plus(toDecimal(b.budgeted).minus(toDecimal(b.actual)));
     }
 
-    const unbudgeted = this.queryUnbudgetedSpend({ period, currency }).rows;
-    const txCount = this.queryLedgerEntries({ period, limit: 1 }).total;
+    const unbudgeted = this.queryUnbudgetedSpend({
+      period: hasRange ? undefined : period,
+      startPeriod: params.startPeriod,
+      endPeriod: params.endPeriod,
+      currency,
+    }).rows;
+    const txCount = this.queryLedgerEntries({
+      period: hasRange ? undefined : period,
+      startPeriod: params.startPeriod,
+      endPeriod: params.endPeriod,
+      limit: 1,
+    }).total;
 
     const kpi: DashboardKpis = {
       period,
@@ -1295,5 +1469,274 @@ export class MydasSdk {
     };
 
     return { view: 'v_dashboard_kpis', rows: [kpi], total: 1 };
+  }
+
+  private queryFunds(params: ViewQueryParams): ViewQueryResult<FundSummaryRow> {
+    const db = this.store.getDb();
+    const curFilter = params.currency?.toUpperCase();
+
+    interface FundAccum {
+      fund: string;
+      currency: string;
+      contributed: Decimal;
+      drawn: Decimal;
+      txIds: Set<string>;
+      lastActivity: string | null;
+    }
+
+    const map = new Map<string, FundAccum>();
+    const ensure = (fundPath: string, currency: string): FundAccum => {
+      const normFund = fundPath.trim().toLowerCase();
+      const normCur = currency.trim().toUpperCase();
+      const key = `${normFund}|${normCur}`;
+      let acc = map.get(key);
+      if (!acc) {
+        acc = {
+          fund: normFund,
+          currency: normCur,
+          contributed: new Decimal(0),
+          drawn: new Decimal(0),
+          txIds: new Set(),
+          lastActivity: null,
+        };
+        map.set(key, acc);
+      }
+      return acc;
+    };
+
+    // 1. Seed any explicitly defined savings/funds categories (even with 0 balance)
+    const definedCats = db
+      .prepare(
+        "SELECT category FROM categories WHERE archived = 0 AND (lower(category) LIKE 'funds:%' OR lower(category) LIKE 'savings:%')",
+      )
+      .all() as Array<{ category: string }>;
+    const defaultCur = curFilter ?? 'MYR';
+    for (const row of definedCats) {
+      ensure(row.category, defaultCur);
+    }
+
+    // 2. Contributions: non-voided postings to savings:* or funds:*
+    const contribArgs: unknown[] = [];
+    let contribCurSql = '';
+    if (curFilter) {
+      contribCurSql = 'AND p.currency = ?';
+      contribArgs.push(curFilter);
+    }
+    const contribRows = db
+      .prepare(`
+        SELECT p.account, p.amount, p.currency, p.event_id, e.effective_date
+        FROM postings p
+        JOIN events e ON e.id = p.event_id
+        WHERE e.is_voided = 0
+          AND e.type IN ('transaction', 'correction')
+          AND (lower(p.account) LIKE 'savings:%' OR lower(p.account) LIKE 'funds:%')
+          ${contribCurSql}
+      `)
+      .all(...contribArgs) as Array<{
+      account: string;
+      amount: string;
+      currency: string;
+      event_id: string;
+      effective_date: string;
+    }>;
+
+    for (const r of contribRows) {
+      const acc = ensure(r.account, r.currency);
+      acc.contributed = acc.contributed.plus(toDecimal(r.amount));
+      acc.txIds.add(r.event_id);
+      if (!acc.lastActivity || r.effective_date > acc.lastActivity) {
+        acc.lastActivity = r.effective_date;
+      }
+    }
+
+    // 3. Draws: non-voided transactions referencing meta.fund
+    const drawEvents = db
+      .prepare(`
+        SELECT e.id, e.effective_date, e.meta_json
+        FROM events e
+        WHERE e.is_voided = 0
+          AND e.type IN ('transaction', 'correction')
+          AND e.meta_json LIKE '%"fund"%'
+      `)
+      .all() as Array<{ id: string; effective_date: string; meta_json: string }>;
+
+    const postingStmt = db.prepare(
+      'SELECT account, amount, currency FROM postings WHERE event_id = ?',
+    );
+
+    for (const ev of drawEvents) {
+      let fundPath: string | undefined;
+      try {
+        const meta = JSON.parse(ev.meta_json) as Record<string, unknown>;
+        if (typeof meta.fund === 'string' && meta.fund.trim()) {
+          fundPath = meta.fund.trim().toLowerCase();
+        }
+      } catch {
+        continue;
+      }
+      if (!fundPath) continue;
+
+      const postings = postingStmt.all(ev.id) as Array<{
+        account: string;
+        amount: string;
+        currency: string;
+      }>;
+      const expensePosting =
+        postings.find((p) => p.account.toLowerCase().startsWith('expenses:')) ?? postings[0];
+      if (!expensePosting) continue;
+      const cur = expensePosting.currency.toUpperCase();
+      if (curFilter && cur !== curFilter) continue;
+
+      const acc = ensure(fundPath, cur);
+      acc.drawn = acc.drawn.plus(toDecimal(expensePosting.amount).abs());
+      acc.txIds.add(ev.id);
+      if (!acc.lastActivity || ev.effective_date > acc.lastActivity) {
+        acc.lastActivity = ev.effective_date;
+      }
+    }
+
+    const rows: FundSummaryRow[] = Array.from(map.values())
+      .map((a) => ({
+        fund: a.fund,
+        label: formatAccountSegmentLabel(a.fund),
+        currency: a.currency,
+        contributed: a.contributed.toFixed(2),
+        drawn: a.drawn.toFixed(2),
+        balance: a.contributed.minus(a.drawn).toFixed(2),
+        txCount: a.txIds.size,
+        lastActivity: a.lastActivity,
+      }))
+      .sort(
+        (a, b) =>
+          toDecimal(b.balance).comparedTo(toDecimal(a.balance)) ||
+          a.label.localeCompare(b.label),
+      );
+
+    return { view: 'v_funds', rows, total: rows.length };
+  }
+
+  private queryReceivables(params: ViewQueryParams): ViewQueryResult<ReceivableSummaryRow> {
+    const db = this.store.getDb();
+    const curFilter = params.currency?.toUpperCase();
+    const args: unknown[] = [];
+    let curSql = '';
+    if (curFilter) {
+      curSql = 'AND p.currency = ?';
+      args.push(curFilter);
+    }
+
+    const rowsRaw = db
+      .prepare(`
+        SELECT p.account, p.amount, p.currency, p.event_id, e.effective_date
+        FROM postings p
+        JOIN events e ON e.id = p.event_id
+        WHERE e.is_voided = 0
+          AND e.type IN ('transaction', 'correction')
+          AND lower(p.account) LIKE 'assets:receivable:%'
+          ${curSql}
+      `)
+      .all(...args) as Array<{
+      account: string;
+      amount: string;
+      currency: string;
+      event_id: string;
+      effective_date: string;
+    }>;
+
+    const map = new Map<
+      string,
+      {
+        account: string;
+        currency: string;
+        balance: Decimal;
+        txIds: Set<string>;
+        lastActivity: string | null;
+      }
+    >();
+
+    for (const r of rowsRaw) {
+      const normAcc = r.account.trim().toLowerCase();
+      const normCur = r.currency.trim().toUpperCase();
+      const key = `${normAcc}|${normCur}`;
+      let acc = map.get(key);
+      if (!acc) {
+        acc = {
+          account: normAcc,
+          currency: normCur,
+          balance: new Decimal(0),
+          txIds: new Set(),
+          lastActivity: null,
+        };
+        map.set(key, acc);
+      }
+      acc.balance = acc.balance.plus(toDecimal(r.amount));
+      acc.txIds.add(r.event_id);
+      if (!acc.lastActivity || r.effective_date > acc.lastActivity) {
+        acc.lastActivity = r.effective_date;
+      }
+    }
+
+    const rows: ReceivableSummaryRow[] = Array.from(map.values())
+      .filter((a) => !a.balance.isZero())
+      .map((a) => ({
+        account: a.account,
+        label: formatAccountSegmentLabel(a.account.replace(/^assets:receivable:/i, '')) || 'Others',
+        currency: a.currency,
+        balance: a.balance.toFixed(2),
+        txCount: a.txIds.size,
+        lastActivity: a.lastActivity,
+      }))
+      .sort(
+        (a, b) =>
+          toDecimal(b.balance).comparedTo(toDecimal(a.balance)) ||
+          a.label.localeCompare(b.label),
+      );
+
+    return { view: 'v_receivables', rows, total: rows.length };
+  }
+
+  private queryStatements(params: ViewQueryParams): ViewQueryResult<StatementRecord> {
+    const db = this.store.getDb();
+    const conditions: string[] = [];
+    const args: unknown[] = [];
+
+    if (params.account) {
+      conditions.push('lower(account) = ?');
+      args.push(params.account.trim().toLowerCase());
+    }
+    if (params.period) {
+      conditions.push('period = ?');
+      args.push(params.period.trim());
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const raw = db
+      .prepare(`
+        SELECT sha256, account, period, original_name, size_bytes, attached_at, event_id
+        FROM documents
+        ${whereClause}
+        ORDER BY period DESC, attached_at DESC, event_id DESC
+      `)
+      .all(...args) as Array<{
+      sha256: string;
+      account: string;
+      period: string;
+      original_name: string;
+      size_bytes: number;
+      attached_at: string;
+      event_id: string;
+    }>;
+
+    const rows: StatementRecord[] = raw.map((r) => ({
+      sha256: r.sha256,
+      account: r.account,
+      period: r.period,
+      originalName: r.original_name,
+      sizeBytes: r.size_bytes,
+      attachedAt: r.attached_at,
+      eventId: r.event_id,
+    }));
+
+    return { view: 'v_statements', rows, total: rows.length };
   }
 }

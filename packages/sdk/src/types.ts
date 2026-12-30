@@ -104,6 +104,15 @@ export type WriteCommand =
       expenseGroups: BudgetGroupItem[];
     }
   | {
+      kind: 'attach_statement';
+      account: string;
+      period: string;     // YYYY-MM
+      attachmentSha256: string;
+      originalName: string;
+      sizeBytes: number;
+      effectiveDate?: string;
+    }
+  | {
       kind: 'raw_event';
       event: NewLedgerEvent;
     };
@@ -118,7 +127,10 @@ export type ViewName =
   | 'v_dashboard_kpis'
   | 'v_periods'
   | 'v_accounts'
-  | 'v_annual_budget_plan';
+  | 'v_annual_budget_plan'
+  | 'v_funds'
+  | 'v_receivables'
+  | 'v_statements';
 
 export interface LedgerEntryRow {
   eventId: string;
@@ -143,6 +155,8 @@ export interface LedgerEntryRow {
   paymentAccountLabel: string;
   /** Chronological running operating balance per currency (+income, -expenses, -savings). */
   runningBalance: string;
+  /** Optional fund bucket drawn from (from event meta.fund). */
+  fund?: string;
 }
 
 export interface BudgetVsActualRow {
@@ -232,8 +246,40 @@ export interface DashboardKpis {
   transactionCount: number;
 }
 
+export interface FundSummaryRow {
+  fund: string;          // e.g. "savings:sinking-fund", "funds:holiday"
+  label: string;         // e.g. "Sinking Fund", "Holiday"
+  currency: string;      // e.g. "MYR"
+  contributed: string;   // total contributed (exact decimal)
+  drawn: string;         // total drawn via meta.fund (exact decimal)
+  balance: string;       // contributed - drawn
+  txCount: number;       // contributions + draws count
+  lastActivity: string | null;
+}
+
+export interface ReceivableSummaryRow {
+  account: string;       // e.g. "assets:receivable:alex"
+  label: string;         // e.g. "Alex"
+  currency: string;      // e.g. "MYR"
+  balance: string;       // net amount owed to you (positive = still owed)
+  txCount: number;
+  lastActivity: string | null;
+}
+
+export interface StatementRecord {
+  sha256: string;
+  account: string;
+  period: string;
+  originalName: string;
+  sizeBytes: number;
+  attachedAt: string;
+  eventId: string;
+}
+
 export interface ViewQueryParams {
   period?: string;
+  startPeriod?: string;
+  endPeriod?: string;
   year?: string;
   currency?: string;
   search?: string;
@@ -258,6 +304,14 @@ export interface MydasIpcApi {
   rebuildIndex: () => Promise<{ eventCount: number; postingCount: number; durationMs: number }>;
   suggestEntry: (input: SuggestEntryInput) => Promise<EntrySuggestion | null>;
   completePayee: (query: string, limit?: number) => Promise<PayeeCompletionOption[]>;
+  attachStatement: (params: {
+    account: string;
+    period: string;
+  }) => Promise<
+    | { ok: true; record: StatementRecord; deduplicated: boolean }
+    | { ok: false; canceled?: boolean; error?: string }
+  >;
+  openStatement: (sha256: string) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export type {

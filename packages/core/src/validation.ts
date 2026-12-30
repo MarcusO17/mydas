@@ -17,6 +17,7 @@ export const ALLOWED_EVENT_TYPES: readonly LedgerEventType[] = [
   'account_definition',
   'category_definition',
   'budget_group_config',
+  'statement_attachment',
 ] as const;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -216,6 +217,28 @@ export function validateEvent(
       issues.push({
         field: 'meta.configJson',
         message: 'Budget group config requires meta.configJson.',
+      });
+    }
+  }
+
+  if (event.type === 'statement_attachment') {
+    const sha = event.meta?.attachmentSha256 ?? '';
+    if (!/^[a-f0-9]{64}$/i.test(sha)) {
+      issues.push({
+        field: 'meta.attachmentSha256',
+        message: 'Statement attachment requires a 64-character hex SHA-256 hash.',
+      });
+    }
+    if (!event.meta?.account || event.meta.account.trim().length === 0) {
+      issues.push({
+        field: 'meta.account',
+        message: 'Statement attachment requires meta.account.',
+      });
+    }
+    if (!isValidPeriod(event.meta?.period ?? '')) {
+      issues.push({
+        field: 'meta.period',
+        message: 'Statement attachment requires meta.period in YYYY-MM format.',
       });
     }
   }

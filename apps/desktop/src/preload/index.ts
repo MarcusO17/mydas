@@ -16,6 +16,9 @@ const api: MydasIpcApi = {
   suggestEntry: (input: SuggestEntryInput) => ipcRenderer.invoke('mydas:suggestEntry', input),
   completePayee: (query: string, limit?: number) =>
     ipcRenderer.invoke('mydas:completePayee', query, limit),
+  attachStatement: (params: { account: string; period: string }) =>
+    ipcRenderer.invoke('mydas:statement:attach', params),
+  openStatement: (sha256: string) => ipcRenderer.invoke('mydas:statement:open', sha256),
 };
 
 const windowControls = {

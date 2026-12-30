@@ -69,4 +69,20 @@ export const mydas: MydasIpcApi = {
     }
     return window.mydas.completePayee(query, limit);
   },
+  async attachStatement(params) {
+    if (!window.mydas?.attachStatement) {
+      return { ok: false, error: 'Statement IPC bridge is unavailable' };
+    }
+    const res = await window.mydas.attachStatement(params);
+    if (res.ok) {
+      viewCache.clear();
+    }
+    return res;
+  },
+  async openStatement(sha256) {
+    if (!window.mydas?.openStatement) {
+      return { ok: false, error: 'Statement IPC bridge is unavailable' };
+    }
+    return window.mydas.openStatement(sha256);
+  },
 };

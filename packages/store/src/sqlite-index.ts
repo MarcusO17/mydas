@@ -53,6 +53,19 @@ CREATE TABLE budget_groups (
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
 );
 
+CREATE TABLE documents (
+  sha256 TEXT NOT NULL,
+  account TEXT NOT NULL,
+  period TEXT NOT NULL,
+  original_name TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  attached_at TEXT NOT NULL,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  PRIMARY KEY (account, period, sha256)
+);
+
+CREATE INDEX idx_documents_account_period ON documents (account, period);
+
 CREATE INDEX idx_events_effective_date ON events (effective_date, id);
 CREATE INDEX idx_events_period ON events (period);
 CREATE INDEX idx_events_type ON events (type);
@@ -293,6 +306,25 @@ export class SqliteIndex {
       `);
     }
 
+    const documentsTable = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='documents'")
+      .get();
+    if (!documentsTable) {
+      this.db.exec(`
+        CREATE TABLE documents (
+          sha256 TEXT NOT NULL,
+          account TEXT NOT NULL,
+          period TEXT NOT NULL,
+          original_name TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          attached_at TEXT NOT NULL,
+          event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+          PRIMARY KEY (account, period, sha256)
+        );
+        CREATE INDEX idx_documents_account_period ON documents (account, period);
+      `);
+    }
+
     const merchantGroupsTable = this.db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_groups'")
       .get();
@@ -370,6 +402,7 @@ export class SqliteIndex {
         DROP TABLE IF EXISTS autofill_model;
         DROP TABLE IF EXISTS merchant_fts;
         DROP TABLE IF EXISTS merchant_groups;
+        DROP TABLE IF EXISTS documents;
         DROP TABLE IF EXISTS budget_groups;
         DROP TABLE IF EXISTS categories;
         DROP TABLE IF EXISTS accounts;
@@ -761,6 +794,28 @@ export class SqliteIndex {
               event_id = excluded.event_id
           `)
           .run(configJson, event.id);
+      }
+    }
+
+    // Handle statement_attachment projection into disposable documents table
+    if (event.type === 'statement_attachment') {
+      const sha256 = (event.meta?.attachmentSha256 ?? '').trim().toLowerCase();
+      const account = (event.meta?.account ?? '').trim().toLowerCase();
+      const targetPeriod = (event.meta?.period ?? period).trim();
+      const originalName = (event.meta?.originalName ?? `${sha256.slice(0, 12)}.pdf`).trim();
+      const sizeBytes = Number(event.meta?.sizeBytes ?? '0') || 0;
+      if (sha256 && account && targetPeriod) {
+        this.db
+          .prepare(`
+            INSERT INTO documents (sha256, account, period, original_name, size_bytes, attached_at, event_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account, period, sha256) DO UPDATE SET
+              original_name = excluded.original_name,
+              size_bytes = excluded.size_bytes,
+              attached_at = excluded.attached_at,
+              event_id = excluded.event_id
+          `)
+          .run(sha256, account, targetPeriod, originalName, sizeBytes, event.effectiveDate, event.id);
       }
     }
 

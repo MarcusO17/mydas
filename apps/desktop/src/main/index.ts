@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainInvokeEvent } from 'electron';
-import { MydasStore } from '@mydas/store';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainInvokeEvent } from 'electron';
+import {
+  MydasStore,
+  resolveExistingAttachmentPath,
+  storePdfAttachmentFile,
+} from '@mydas/store';
 import { MydasSdk, type ViewName, type ViewQueryParams, type WriteCommand } from '@mydas/sdk';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,6 +22,7 @@ const ALLOWED_WRITE_KINDS = new Set<string>([
   'reconcile_account',
   'define_category',
   'save_budget_groups',
+  'attach_statement',
 ]);
 
 const ALLOWED_VIEWS = new Set<string>([
@@ -31,6 +36,9 @@ const ALLOWED_VIEWS = new Set<string>([
   'v_periods',
   'v_accounts',
   'v_annual_budget_plan',
+  'v_funds',
+  'v_receivables',
+  'v_statements',
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -177,6 +185,82 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle(
+    'mydas:statement:attach',
+    async (event, params: { account?: unknown; period?: unknown }) => {
+      try {
+        assertValidSender(event);
+        if (!store || !sdk) throw new Error('Ledger not initialized.');
+        if (
+          !params ||
+          typeof params.account !== 'string' ||
+          typeof params.period !== 'string' ||
+          !/^\d{4}-(0[1-9]|1[0-2])$/.test(params.period.trim())
+        ) {
+          return { ok: false as const, error: 'Invalid account or statement period.' };
+        }
+        const options = {
+          title: `Attach PDF Statement (${params.period.trim()})`,
+          properties: ['openFile' as const],
+          filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+        };
+        const picked = mainWindow
+          ? await dialog.showOpenDialog(mainWindow, options)
+          : await dialog.showOpenDialog(options);
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { ok: false as const, canceled: true };
+        }
+        const srcPath = picked.filePaths[0];
+        const stored = storePdfAttachmentFile(store.dataDir, srcPath);
+        const originalName = path.basename(srcPath);
+        const ev = sdk.write({
+          kind: 'attach_statement',
+          account: params.account,
+          period: params.period.trim(),
+          attachmentSha256: stored.sha256,
+          originalName,
+          sizeBytes: stored.sizeBytes,
+        });
+        return {
+          ok: true as const,
+          deduplicated: stored.deduplicated,
+          record: {
+            sha256: stored.sha256,
+            account: params.account.trim().toLowerCase(),
+            period: params.period.trim(),
+            originalName,
+            sizeBytes: stored.sizeBytes,
+            attachedAt: ev.effectiveDate,
+            eventId: ev.id,
+          },
+        };
+      } catch (err) {
+        return { ok: false as const, error: (err as Error).message };
+      }
+    },
+  );
+
+  ipcMain.handle('mydas:statement:open', async (event, sha256: unknown) => {
+    try {
+      assertValidSender(event);
+      if (!store) throw new Error('Ledger not initialized.');
+      if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(sha256.trim())) {
+        return { ok: false as const, error: 'Invalid statement hash.' };
+      }
+      const absPath = resolveExistingAttachmentPath(store.dataDir, sha256.trim());
+      if (!absPath) {
+        return { ok: false as const, error: 'Statement PDF file not found on disk.' };
+      }
+      const errMsg = await shell.openPath(absPath);
+      if (errMsg) {
+        return { ok: false as const, error: errMsg };
+      }
+      return { ok: true as const };
+    } catch (err) {
+      return { ok: false as const, error: (err as Error).message };
+    }
+  });
+
   ipcMain.handle('mydas:window:minimize', (event) => {
     assertValidSender(event);
     mainWindow?.minimize();
@@ -204,7 +288,16 @@ function registerIpcHandlers(): void {
   });
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '../../src/renderer/assets/brand/mydas-logo.png'),
+    path.join(__dirname, '../renderer/assets/brand/mydas-logo.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 function createWindow(): void {
+  const iconPath = resolveAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -212,8 +305,9 @@ function createWindow(): void {
     minHeight: 640,
     frame: false,
     autoHideMenuBar: true,
-    backgroundColor: '#101113',
+    backgroundColor: '#121212',
     title: 'mydas',
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,

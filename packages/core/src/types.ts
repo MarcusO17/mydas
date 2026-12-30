@@ -11,7 +11,8 @@ export type LedgerEventType =
   | 'budget_allocation'
   | 'account_definition'
   | 'category_definition'
-  | 'budget_group_config';
+  | 'budget_group_config'
+  | 'statement_attachment';
 
 export type AccountKind =
   | 'checking'
