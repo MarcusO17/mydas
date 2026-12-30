@@ -59,3 +59,45 @@ export function groupMerchant(raw: string): string {
   s = s.replace(STANDALONE_NUMBERS_RE, ' ');
   return s.replace(/\s+/g, ' ').trim();
 }
+
+const SYSTEM_PAYEES = new Set(['opening balance', 'balance adjustment']);
+const PAREN_NOTE_RE = /\([^)]*\)/g;
+const INSTALLMENT_RE = /\b\d+\s*\/\s*\d+\b/g;
+const TRAILING_MONTH_RE =
+  /\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i;
+const TRAILING_DASH_NOTE_RE = /\s+[-–—]\s+.*$/;
+const TRAILING_PREP_NOTE_RE = /\s+(?:with|for)\s+.*$/i;
+const PURE_NUMBER_RE = /^[\d\s.,-]+$/;
+
+/**
+ * Excludes one-off noisy memos, pure numbers, multi-item dumps, and system rows
+ * from autocomplete without modifying underlying ledger history.
+ */
+export function shouldExcludeFromAutocomplete(raw: string): boolean {
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (trimmed.length < 2) return true;
+  if (SYSTEM_PAYEES.has(trimmed.toLowerCase())) return true;
+  if (PURE_NUMBER_RE.test(trimmed)) return true;
+  if (trimmed.length > 42) return true;
+  const plusCount = (trimmed.match(/\+/g) ?? []).length;
+  const commaCount = (trimmed.match(/,/g) ?? []).length;
+  if (plusCount >= 2 || commaCount >= 2) return true;
+  return false;
+}
+
+/**
+ * Strips universal, domain-agnostic receipt/memo noise (parentheticals,
+ * installment fractions, trailing month names, and " - ..." / " with ..." notes).
+ * Contains zero hardcoded brand names.
+ */
+export function stripAutocompleteNoise(raw: string): string {
+  let s = raw.trim().replace(/\s+/g, ' ');
+  if (!s) return '';
+  s = s.replace(PAREN_NOTE_RE, ' ');
+  s = s.replace(INSTALLMENT_RE, ' ');
+  s = s.replace(TRAILING_DASH_NOTE_RE, '');
+  s = s.replace(TRAILING_PREP_NOTE_RE, '');
+  s = s.replace(TRAILING_MONTH_RE, '');
+  s = s.replace(/^[-–—,.:;\s]+|[-–—,.:;\s]+$/g, '');
+  return s.replace(/\s+/g, ' ').trim();
+}

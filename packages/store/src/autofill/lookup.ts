@@ -8,7 +8,11 @@ import {
   type RankedCategoryPrediction,
   type SerializedClassifierModel,
 } from './classifier.js';
-import { groupMerchant } from './normalize.js';
+import {
+  groupMerchant,
+  shouldExcludeFromAutocomplete,
+  stripAutocompleteNoise,
+} from './normalize.js';
 
 export type SuggestionSource = 'exact' | 'trigram' | 'classifier';
 
@@ -36,6 +40,7 @@ export interface PayeeCompletionOption {
   category: string;    // Canonical category path, e.g. "expenses:dining-out"
   avgAmount: number;   // Rounded 2-decimal mean positive amount, e.g. 12.5
   score: number;       // Frecency + match-tier score
+  confidence: number;  // Deterministic 0..1 confidence from match strength, frecency & category agreement
   account?: string;    // Most recent offset account path, e.g. "assets:checking:main"
   tags?: string[];     // Most recent tags
 }
@@ -335,15 +340,17 @@ export function suggestEntry(
 
 /**
  * Returns frecency-ranked payee completions for inline ghost text and dropdown autocomplete.
- * Preserves the user's latest display casing (e.g. "ZUS Coffee", "99 Speedmart", "FSM VWRA")
- * and prioritizes prefix matches so ghost-text completion engages reliably.
+ * Uses zero hardcoded brand aliases: applies generic structural noise stripping,
+ * whitespace-collapsed grouping (e.g. "Aunty Q" == "AuntyQ"), and data-driven
+ * prefix consolidation derived purely from the user's ledger history.
  */
 export function getPayeeCompletions(
   db: Database.Database,
   query: string,
-  opts?: { limit?: number; referenceDate?: string },
+  opts?: { limit?: number; referenceDate?: string; maxAgeDays?: number },
 ): PayeeCompletionOption[] {
   const limit = Math.max(1, Math.min(20, opts?.limit ?? 6));
+  const maxAgeDays = opts?.maxAgeDays ?? 180;
   const rawRows = db
     .prepare(`
       SELECT e.id AS event_id, e.effective_date, e.payee, e.tags_json, p.account, p.amount
@@ -389,8 +396,11 @@ export function getPayeeCompletions(
   }
 
   interface PayeeAccum {
-    value: string;
+    key: string;             // whitespace-collapsed lowercase key
+    value: string;           // display label
     lowerValue: string;
+    firstWord: string;       // lowercase first token (for auto prefix consolidation)
+    categoryCounts: Map<string, number>;
     category: string;
     account: string;
     tags: string[];
@@ -399,15 +409,15 @@ export function getPayeeCompletions(
     amountSum: number;
   }
 
-  const byKey = new Map<string, PayeeAccum>();
+  // Pass 1: clean structurally & aggregate by whitespace-collapsed key
+  const stageOne = new Map<string, PayeeAccum>();
   let maxDateMs = 0;
 
   for (const ev of eventMap.values()) {
-    const displayPayee = ev.payee.trim().replace(/\s+/g, ' ');
-    const lowerValue = displayPayee.toLowerCase();
-    if (!displayPayee || lowerValue === 'opening balance' || lowerValue === 'balance adjustment') {
-      continue;
-    }
+    if (shouldExcludeFromAutocomplete(ev.payee)) continue;
+
+    const cleanedDisplay = stripAutocompleteNoise(ev.payee);
+    if (!cleanedDisplay || shouldExcludeFromAutocomplete(cleanedDisplay)) continue;
 
     const categoryPosting =
       ev.postings.find((p) => p.account.toLowerCase().startsWith('expenses:')) ??
@@ -421,6 +431,9 @@ export function getPayeeCompletions(
       return l.startsWith('assets:') || l.startsWith('liabilities:');
     });
 
+    const lowerValue = cleanedDisplay.toLowerCase();
+    const compactKey = lowerValue.replace(/\s+/g, '');
+    const firstWord = lowerValue.split(/\s+/)[0] ?? '';
     const category = categoryPosting.account.trim().toLowerCase();
     const account = offsetPosting ? offsetPosting.account.trim().toLowerCase() : '';
     const amtNum = Math.abs(Number(categoryPosting.amount));
@@ -431,11 +444,14 @@ export function getPayeeCompletions(
       maxDateMs = dateMs;
     }
 
-    let acc = byKey.get(lowerValue);
+    let acc = stageOne.get(compactKey);
     if (!acc) {
       acc = {
-        value: displayPayee,
+        key: compactKey,
+        value: cleanedDisplay,
         lowerValue,
+        firstWord,
+        categoryCounts: new Map(),
         category,
         account,
         tags: ev.tags,
@@ -443,10 +459,12 @@ export function getPayeeCompletions(
         txCount: 0,
         amountSum: 0,
       };
-      byKey.set(lowerValue, acc);
+      stageOne.set(compactKey, acc);
     }
-    acc.value = displayPayee;
+    acc.value = cleanedDisplay;
+    acc.lowerValue = lowerValue;
     acc.category = category;
+    acc.categoryCounts.set(category, (acc.categoryCounts.get(category) ?? 0) + 1);
     acc.account = account;
     acc.tags = ev.tags;
     acc.lastDate = ev.effectiveDate;
@@ -454,7 +472,88 @@ export function getPayeeCompletions(
     acc.amountSum += validAmt;
   }
 
-  if (byKey.size === 0) return [];
+  if (stageOne.size === 0) return [];
+
+  // Pass 2: data-driven prefix consolidation (learns directly from ledger entries).
+  // Fold longer variants into a single head payee when:
+  //   (a) that first word already exists as its own standalone payee (len >= 3), OR
+  //   (b) that first word (len >= 4) appears across >= 2 distinct payees sharing a dominant category.
+  const standaloneHeads = new Set<string>();
+  const prefixVariants = new Map<string, PayeeAccum[]>();
+
+  for (const acc of stageOne.values()) {
+    if (!acc.lowerValue.includes(' ') && acc.firstWord.length >= 3) {
+      standaloneHeads.add(acc.firstWord);
+    }
+    if (acc.firstWord.length >= 3) {
+      const list = prefixVariants.get(acc.firstWord) ?? [];
+      list.push(acc);
+      prefixVariants.set(acc.firstWord, list);
+    }
+  }
+
+  const foldablePrefixes = new Map<string, string>(); // prefix -> preferred display label
+  for (const [prefix, group] of prefixVariants.entries()) {
+    if (group.length < 2) continue;
+
+    const standalone = group.find((g) => !g.lowerValue.includes(' '));
+    const dominantCatCounts = new Map<string, number>();
+    let totalGroupTx = 0;
+    for (const g of group) {
+      for (const [cat, cnt] of g.categoryCounts.entries()) {
+        dominantCatCounts.set(cat, (dominantCatCounts.get(cat) ?? 0) + cnt);
+        totalGroupTx += cnt;
+      }
+    }
+    let topCatCount = 0;
+    for (const cnt of dominantCatCounts.values()) {
+      if (cnt > topCatCount) topCatCount = cnt;
+    }
+    const agreement = totalGroupTx > 0 ? topCatCount / totalGroupTx : 0;
+
+    if (standaloneHeads.has(prefix) && standalone) {
+      foldablePrefixes.set(prefix, standalone.value);
+    } else if (prefix.length >= 4 && agreement >= 0.6) {
+      // Title-case/preserve the most frequent casing of the prefix head
+      const label = prefix.charAt(0).toUpperCase() + prefix.slice(1);
+      foldablePrefixes.set(prefix, label);
+    }
+  }
+
+  const byKey = new Map<string, PayeeAccum>();
+  for (const acc of stageOne.values()) {
+    const foldLabel = foldablePrefixes.get(acc.firstWord);
+    const targetKey = foldLabel ? `prefix:${acc.firstWord}` : acc.key;
+    let merged = byKey.get(targetKey);
+    if (!merged) {
+      merged = {
+        key: targetKey,
+        value: foldLabel ?? acc.value,
+        lowerValue: (foldLabel ?? acc.value).toLowerCase(),
+        firstWord: acc.firstWord,
+        categoryCounts: new Map(acc.categoryCounts),
+        category: acc.category,
+        account: acc.account,
+        tags: acc.tags,
+        lastDate: acc.lastDate,
+        txCount: acc.txCount,
+        amountSum: acc.amountSum,
+      };
+      byKey.set(targetKey, merged);
+    } else {
+      merged.txCount += acc.txCount;
+      merged.amountSum += acc.amountSum;
+      for (const [cat, cnt] of acc.categoryCounts.entries()) {
+        merged.categoryCounts.set(cat, (merged.categoryCounts.get(cat) ?? 0) + cnt);
+      }
+      if (acc.lastDate >= merged.lastDate) {
+        merged.lastDate = acc.lastDate;
+        merged.category = acc.category;
+        merged.account = acc.account;
+        merged.tags = acc.tags;
+      }
+    }
+  }
 
   const parsedRefMs = opts?.referenceDate
     ? Date.parse(`${opts.referenceDate}T00:00:00Z`)
@@ -465,32 +564,55 @@ export function getPayeeCompletions(
   const q = query.trim().replace(/\s+/g, ' ').toLowerCase();
   const groupedQ = q.length >= 2 ? groupMerchant(q) : '';
 
-  const scored: Array<{ acc: PayeeAccum; rawScore: number }> = [];
+  const scored: Array<{ acc: PayeeAccum; rawScore: number; confidence: number }> = [];
 
   for (const acc of byKey.values()) {
     const lastDateMs = Date.parse(`${acc.lastDate}T00:00:00Z`);
     const daysSince = Number.isFinite(lastDateMs)
       ? Math.max(0, (refMs - lastDateMs) / 86400000)
       : 0;
+    if (daysSince > maxAgeDays) continue;
     const recencyWeight = 1 / (1 + daysSince / 30);
+    const freqNorm = Math.min(1, Math.log1p(acc.txCount) / Math.log1p(8));
     const frecency = Math.pow(acc.txCount, 0.75) * (0.35 + 0.65 * recencyWeight);
 
+    // Deterministic category agreement (0..1)
+    let topCat = acc.category;
+    let topCatCount = 0;
+    for (const [cat, cnt] of acc.categoryCounts.entries()) {
+      if (cnt > topCatCount) {
+        topCatCount = cnt;
+        topCat = cat;
+      }
+    }
+    const categoryAgreement = acc.txCount > 0 ? topCatCount / acc.txCount : 1;
+    acc.category = topCat;
+
     let rawScore: number | null = null;
+    let matchStrength = 0.5;
     if (q.length === 0) {
       rawScore = frecency;
+      matchStrength = 0.5 + 0.35 * freqNorm;
     } else if (acc.lowerValue.startsWith(q)) {
       rawScore = 1000 + frecency;
+      matchStrength = 1.0;
     } else if (acc.lowerValue.split(/[\s\-_/(),.]+/).some((w) => w.startsWith(q))) {
       rawScore = 500 + frecency;
+      matchStrength = 0.72;
     } else if (
       acc.lowerValue.includes(q) ||
       (groupedQ.length >= 2 && groupMerchant(acc.value).includes(groupedQ))
     ) {
       rawScore = 100 + frecency;
+      matchStrength = 0.45;
     }
 
     if (rawScore !== null) {
-      scored.push({ acc, rawScore });
+      const confidence = Math.max(
+        0,
+        Math.min(1, matchStrength * (0.55 + 0.25 * categoryAgreement + 0.2 * recencyWeight)),
+      );
+      scored.push({ acc, rawScore, confidence });
     }
   }
 
@@ -501,12 +623,13 @@ export function getPayeeCompletions(
       a.acc.value.localeCompare(b.acc.value),
   );
 
-  return scored.slice(0, limit).map(({ acc, rawScore }) => ({
+  return scored.slice(0, limit).map(({ acc, rawScore, confidence }) => ({
     value: acc.value,
     category: acc.category,
     avgAmount:
       acc.txCount > 0 ? Math.round((acc.amountSum / acc.txCount) * 100) / 100 : 0,
     score: Math.round(rawScore * 10000) / 10000,
+    confidence: Math.round(confidence * 10000) / 10000,
     account: acc.account || undefined,
     tags: acc.tags,
   }));

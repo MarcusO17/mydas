@@ -8,6 +8,8 @@ import {
   getPayeeCompletions,
   groupMerchant,
   predictMerchantClassifier,
+  shouldExcludeFromAutocomplete,
+  stripAutocompleteNoise,
   trainMerchantClassifier,
 } from '../packages/store/src/index.js';
 import { MydasSdk } from '../packages/sdk/src/index.js';
@@ -270,6 +272,64 @@ describe('getPayeeCompletions (Ghost Text + Frecency Dropdown)', () => {
     expect(
       sdk.completePayee('').some((h) => h.value.toLowerCase() === 'opening balance'),
     ).toBe(false);
+
+    store.close();
+  });
+
+  it('excludes junk memos and auto-consolidates variants with zero hardcoded brand aliases', () => {
+    expect(shouldExcludeFromAutocomplete('45')).toBe(true);
+    expect(shouldExcludeFromAutocomplete('Airbnb+Toll+Fuel+loadedfries+beers')).toBe(true);
+    expect(
+      shouldExcludeFromAutocomplete(
+        'Accommodation (Airbnb), shopping (KK Mart), and food and drinks including Momo Paradise',
+      ),
+    ).toBe(true);
+    expect(shouldExcludeFromAutocomplete('ZUS Coffee')).toBe(false);
+
+    expect(stripAutocompleteNoise('Digi - papa and mom (Aug) (PAID!)')).toBe('Digi');
+    expect(stripAutocompleteNoise('Chair 2/6')).toBe('Chair');
+    expect(stripAutocompleteNoise('Zus with Shane')).toBe('Zus');
+
+    const dataDir = createTempDir();
+    const store = new MydasStore({ dataDir });
+    const sdk = new MydasSdk(store);
+    const rec = (date: string, payee: string, cat: string, amt: string) =>
+      sdk.write({
+        kind: 'record_transaction',
+        effectiveDate: date,
+        payee,
+        postings: [
+          { account: cat, amount: amt, currency: 'MYR' },
+          { account: 'assets:checking:main', amount: `-${amt}`, currency: 'MYR' },
+        ],
+      });
+
+    // Standalone "Shopee" + variant "Shopee Mall" -> auto-folded into single "Shopee"
+    rec('2026-10-01', 'Shopee', 'expenses:shopping', '47.00');
+    rec('2026-10-05', 'Shopee Mall', 'expenses:shopping', '129.00');
+    // Whitespace variant "Aunty Q" + "AuntyQ" -> auto-merged
+    rec('2026-10-06', 'Aunty Q', 'expenses:dining', '16.00');
+    rec('2026-10-07', 'AuntyQ', 'expenses:dining', '18.00');
+    // Junk rows excluded from autocomplete
+    rec('2026-10-08', '45', 'expenses:other', '45.00');
+    rec('2026-10-09', 'Airbnb+Toll+Fuel+loadedfries+beers', 'expenses:travel', '400.00');
+    // Stale payee (> 180 days old) excluded automatically
+    rec('2026-01-10', 'Old One-Off Shop', 'expenses:shopping', '99.00');
+
+    const shopee = sdk.completePayee('shop');
+    expect(shopee).toHaveLength(1);
+    expect(shopee[0].value).toBe('Shopee');
+    expect(shopee[0].avgAmount).toBe(88);
+    expect(shopee[0].confidence).toBeGreaterThan(0.8);
+
+    const aunty = sdk.completePayee('aunty');
+    expect(aunty).toHaveLength(1);
+    expect(aunty[0].avgAmount).toBe(17);
+
+    const all = sdk.completePayee('');
+    expect(all.some((h) => h.value === '45')).toBe(false);
+    expect(all.some((h) => h.value.includes('Airbnb+Toll'))).toBe(false);
+    expect(all.some((h) => h.value.includes('Old One-Off'))).toBe(false);
 
     store.close();
   });
