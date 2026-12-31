@@ -1,0 +1,52 @@
+appId: com.mydas.desktop
+productName: mydas
+copyright: Copyright © 2026 mydas contributors
+
+directories:
+  output: ../../release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - package.json
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
+  - "!data/**/*"
+  - "!src/**/*"
+
+extraResources:
+  - from: ../../LICENSE
+    to: legal/LICENSE
+  - from: ../../NOTICE
+    to: legal/NOTICE
+  - from: ../../TERMS.md
+    to: legal/TERMS.md
+  - from: ../../PRIVACY.md
+    to: legal/PRIVACY.md
+
+asar: true
+
+win:
+  icon: src/renderer/assets/brand/mydas-logo.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: mydas
+  license: build/installer-license.txt
+  deleteAppDataOnUninstall: false
+  artifactName: "${productName}-${version}-${arch}-setup.${ext}"
+
+portable:
+  artifactName: "${productName}-${version}-portable.${ext}"

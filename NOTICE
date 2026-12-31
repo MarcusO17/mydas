@@ -1,0 +1,42 @@
+mydas — Local-First Personal Financial Ledger
+Copyright 2026 mydas contributors
+
+Licensed under the Apache License, Version 2.0 (the "License").
+See the LICENSE file in the root of this repository for the full license text.
+
+------------------------------------------------------------------------
+THIRD-PARTY OPEN SOURCE SOFTWARE
+------------------------------------------------------------------------
+This distribution bundles or depends on open-source software including:
+- Electron (MIT License)
+- React & React DOM (MIT License)
+- Radix UI Primitives (MIT License)
+- Lucide Icons (ISC License)
+- Tailwind CSS (MIT License)
+- Plus Jakarta Sans, JetBrains Mono, and Literata fonts (SIL Open Font License 1.1)
+- decimal.js (MIT License)
+- Vite & TypeScript (MIT / Apache-2.0 Licenses)
+
+SQLite support uses Node.js built-in `node:sqlite` (DatabaseSync),
+powered by SQLite (Public Domain).
+
+------------------------------------------------------------------------
+THIRD-PARTY TRADEMARKS & PAYMENT BRAND ICONS
+------------------------------------------------------------------------
+Payment brand icon collection compiled by SnorSnor9998:
+https://github.com/SnorSnor9998/Payment-Icon
+
+Logos and brand icons under `apps/desktop/src/renderer/assets/payment-icons/`
+(including but not limited to Visa, Mastercard, UnionPay, Alipay, WeChat Pay,
+Maybank, CIMB, Hong Leong, Public Bank, RHB, AmBank, HSBC, OCBC, UOB,
+Standard Chartered, Citibank, Bank Islam, BSN, Bank Rakyat, Affin, Alliance,
+GXBank, Boost Bank, AEON Bank, MBSB, Ryt Bank, MAE, Touch 'n Go eWallet,
+GrabPay, ShopeePay, Boost, Setel, and FavePay) are the trademarks or
+registered trademarks of their respective owners.
+
+They are NOT covered by the Apache License 2.0 grant in this repository.
+They are included solely for local visual identification of user-selected
+accounts and do not imply any affiliation, sponsorship, or endorsement by
+their respective owners. If you redistribute public or commercial builds of
+this software, you are responsible for ensuring your icon assets comply with
+applicable trademark law or replacing them with generic icons.
