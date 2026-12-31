@@ -1,16 +1,91 @@
+<div align="center">
+
+<img src="./apps/desktop/src/renderer/assets/brand/mydas-logo.png" alt="mydas logo" width="112" />
+
 # mydas
 
-**A universal, local-first personal financial ledger. Attach the mental models you actually use.**
+**The local-first personal financial ledger.**
 
-Everyone thinks about money differently—monthly envelopes, sinking funds, pre-month spillover cash flow, cost-basis investing, FIRE safe-withdrawal waterfalls, loan payoff schedules, or country-specific tax reliefs. Yet all of those workflows rest on the same universally accepted primitive: **an immutable, double-entry ledger**.
+[![License](https://img.shields.io/badge/license-Apache--2.0-8B4FA8?style=flat-square)](./LICENSE)
+[![Electron](https://img.shields.io/badge/Electron-37-1A1A1A?style=flat-square&logo=electron&logoColor=E6E0D2)](https://www.electronjs.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-1A1A1A?style=flat-square&logo=sqlite&logoColor=6FA88B)](https://nodejs.org/api/sqlite.html)
+[![Local-First](https://img.shields.io/badge/100%25-local--first-6FA88B?style=flat-square)](./PRIVACY.md)
+[![Windows](https://img.shields.io/badge/platform-Windows%20x64-1A1A1A?style=flat-square&logo=windows&logoColor=E6E0D2)](./apps/desktop/electron-builder.yml)
+
+[Quickstart](#install) · [Build .exe](#build-windows-exe) · [Architecture](#architecture) · [Privacy](./PRIVACY.md) · [Terms](./TERMS.md)
+
+<br />
+
+<img src="./assets/readme-banner.jpg" alt="mydas dark bento dashboard preview" width="880" />
+
+</div>
+
+<br />
+
+Everyone thinks about money differently—monthly envelopes, funds, cash flow, credit card cycles, cost-basis investing, loans, or tax reliefs. Yet all of those workflows rest on one universally accepted primitive: **an immutable, double-entry ledger**.
 
 `mydas` separates **truth** from **interpretation**:
 
-* One canonical, append-only `data/ledger.jsonl` log holds your exact financial history forever (ISO-8601 dates, ULIDs, exact decimal strings—never IEEE 754 floats).
-* A disposable `data/index.sqlite` cache powers fast queries and published views. Delete it anytime; it rebuilds deterministically from `ledger.jsonl`.
-* **Modules** attach to the central ledger through a small **read-from / apply-to** contract. Swapping, adding, or removing a module never corrupts or locks in your underlying data.
+- **Append-only source of truth** — one portable `data/ledger.jsonl` file holds every event forever (ISO-8601 dates, ULIDs, exact decimal strings—never floats).
+- **Disposable read index** — `data/index.sqlite` runs on Node's built-in `node:sqlite` (**zero native compilation, zero Visual Studio required**). Delete it anytime; it rebuilds deterministically.
+- **100% offline & private** — strict CSP (`connect-src 'none'`), no accounts, no telemetry, no cloud servers.
+- **Modular by design** — pluggable packages attach through a clean read-from / apply-to contract without mutating core data.
 
-See [PRD.md](./PRD.md) for full product requirements, architecture details, and roadmap.
+---
+
+## Install
+
+Prerequisites: **Node.js ≥ 22** and **pnpm 10**.
+
+```powershell
+# Clone and install
+git clone https://github.com/YOUR_USERNAME/mydas.git
+cd mydas
+pnpm install
+```
+
+Run in development:
+
+```powershell
+# Build packages + desktop app
+pnpm run build
+
+# Run unit & integration tests (inside Electron's Node runtime)
+pnpm test
+
+# Launch desktop app
+pnpm --filter @mydas/desktop start
+```
+
+Press **`Ctrl+N`** (`Cmd+N`) anywhere inside the app to open **Quick Entry**. Press **`C`** on the Overview page to swipe between **Cards** and **Calendar**.
+
+---
+
+## Build Windows `.exe`
+
+Generates both an **NSIS setup wizard** (with license acceptance and custom install directory picker) and a **portable `.exe`** in `release/`:
+
+```powershell
+pnpm dist:win
+```
+
+| Output | Description |
+| --- | --- |
+| `release/mydas-1.0.0-x64-setup.exe` | Full setup wizard (custom folder, shortcuts, keeps data on uninstall) |
+| `release/mydas-1.0.0-portable.exe` | Single drop-and-run portable executable |
+
+---
+
+## Highlights
+
+| Feature | What it does |
+| --- | --- |
+| **Overview & Calendar** | KPI cards, cash flow gradient chart, spending donut, budget progress, and a swipeable **Calendar View** with instant hover preview and card due alerts. |
+| **Wallet & Credit Cards** | Fanned/list credit card deck with tilt sheen, checking & savings accounts, account detail pages, and payment due reminders. |
+| **Funds & Receivables** | Logical funds with a clickable **slide-over drawer** (purpose note, saved/drawn breakdown, running balance) plus **Owed to You** tracking. |
+| **Transfer / Pay Card** | Dedicated double-entry transfers between banks, funds, and credit cards without double-counting as spending. |
+| **Local PDF Statement Store** | Content-addressed `attachments/<sha256[:2]>/<sha256>.pdf` store with deduplication, append-only ledger links, and missing-statement reminders. |
+| **Data-Driven Autofill** | Ghost-text + frecency payee autocomplete with automatic noise stripping, merchant consolidation, and staleness pruning—zero LLMs or hardcoded brand aliases. |
 
 ---
 
@@ -21,73 +96,20 @@ data/ledger.jsonl  (append-only source of truth)
         │
         ▼
   @mydas/core      (zero-I/O types, decimal.js math, ULIDs, validation)
-  @mydas/store     (atomic JSONL writer/reader + disposable SQLite index)
-  @mydas/sdk       (write dispatcher + published view registry)
+  @mydas/store     (atomic JSONL log + built-in node:sqlite disposable index + PDF store)
+  @mydas/sdk       (write command dispatcher + published SQL view registry)
         │
-        ├── Read views (v_ledger_entries, v_budget_vs_actual, ...)
-        └── Append-only commands (record_transaction, void_event, set_budget, ...)
+        ├── Read views  (v_ledger_entries, v_budget_vs_actual, v_funds, v_statements, ...)
+        └── Write cmds  (record_transaction, void_event, set_budget, attach_statement, ...)
         │
         ▼
   Pluggable Modules (@mydas/module-*)
-   ├── Included v1:  tracking · planning · dashboard
-   └── Roadmap:      funds · portfolio · net-worth · fire · loans · tax-my · importers
+   ├── Included:  tracking · planning · dashboard
+   └── Planned:   statement-copilot · portfolio · net-worth · fire · loans · tax-my
         │
         ▼
-  Host UI (apps/desktop — Electron, React, Vite)
+  Desktop Shell (apps/desktop — Electron 37, React 18, Vite 6, Tailwind v4)
 ```
-
----
-
-## The Ledger-First Contract
-
-Every event in `data/ledger.jsonl` shares one clean, portable shape (no `bookId` / multi-book isolation):
-
-```ts
-export interface LedgerEvent {
-  id: string;              // ULID (audit/ingestion order)
-  effectiveDate: string;   // ISO-8601 (YYYY-MM-DD)
-  type:
-    | 'transaction'
-    | 'balance_assertion'
-    | 'rate_snapshot'
-    | 'correction'
-    | 'budget_allocation';
-  payee?: string;
-  narration?: string;
-  tags?: string[];
-  postings: Array<{
-    account: string;       // e.g. "expenses:food", "assets:checking"
-    amount: string;        // exact decimal string, e.g. "-12.50"
-    currency: string;      // e.g. "MYR", "USD"
-  }>;
-  meta?: Record<string, string>;
-}
-```
-
-* **Prior lines are never edited in place.** Mistakes are corrected by appending a `correction` event referencing the original ULID via `meta.voids` or `meta.replaces`.
-* **Modules never bypass the ledger.** They query published SQL views (`mydas:queryView`) and emit validated events (`mydas:write`)—meaning Electron's renderer has zero Node or filesystem access.
-
----
-
-## Modules
-
-### Included in v1
-
-| Package | Mental Model |
-| --- | --- |
-| `@mydas/module-tracking` | Universal transaction recording, split postings, historical backfill, voids, and searchable ledger (`v_ledger_entries`). |
-| `@mydas/module-planning` | Monthly category envelopes (`YYYY-MM`), inline cap updates, actual vs. remaining (`v_budget_vs_actual`), and unbudgeted spend (`v_unbudgeted_spend`). |
-| `@mydas/module-dashboard` | Read-only overview KPIs (**Net Cash Flow**, **Total Spent**, **Budget Remaining**, **Savings Rate**), cash flow, category breakdown, and cumulative trend. |
-
-### Planned Mental-Model Modules
-
-* **`funds`** — Sinking funds & reserves (Emergency, Holiday, Car/Home upkeep) with cyclic amortization targets.
-* **`portfolio`** — Multi-currency trade log, cost basis, fees, realized P/L, and FX conversion snapshots.
-* **`net-worth`** — Rolling account, asset, debt, and statutory retirement balances reconciled via `balance_assertion` events.
-* **`fire`** — SWR safe withdrawal projections, Coast FI, and expense-coverage waterfall.
-* **`loans`** — Amortization schedules and extra-principal interest-savings simulator.
-* **Regional Tax Packs** (e.g., `tax-my`) — Jurisdiction-specific brackets, capped reliefs, and annual summaries.
-* **`importers`** — Migration helpers for legacy Excel workbooks (`.xlsx`) and CSV statements.
 
 ---
 
@@ -95,44 +117,33 @@ export interface LedgerEvent {
 
 ```text
 mydas/
-├── data/                  # Created automatically on launch (ledger.jsonl, index.sqlite)
 ├── packages/
 │   ├── core/              # Zero-I/O domain types, decimal.js math, ULIDs, validation
-│   ├── store/             # Append-only JSONL log + better-sqlite3 disposable index
-│   ├── sdk/               # Write command dispatcher + published SQL view queries
+│   ├── store/             # Append-only JSONL log + node:sqlite index + SHA-256 PDF store
+│   ├── sdk/               # Write command dispatcher + published SQL views
 │   └── modules/           # tracking, planning, dashboard
 ├── apps/
-│   └── desktop/           # Electron desktop app (main, preload, renderer)
-├── scripts/               # Electron-ABI test runner
-└── tests/                 # Vitest unit & integration tests
+│   └── desktop/           # Electron 37 desktop app + NSIS / portable electron-builder config
+├── scripts/               # Electron-runtime test runner & demo seed script
+├── tests/                 # Vitest unit & integration tests
+├── assets/                # README banner & media
+├── LICENSE                # Apache License 2.0
+├── NOTICE                 # Third-party OSS & payment-icon trademark notices
+├── TERMS.md               # Terms & Conditions
+└── PRIVACY.md             # 100% local-first Privacy Policy
 ```
 
 ---
 
-## Quickstart
+## Credits & Acknowledgements
 
-Prerequisites: **Node.js >= 22** and **pnpm 10**.
-
-```powershell
-# 1. Install workspace dependencies
-pnpm install
-
-# 2. Build all packages and the desktop app
-pnpm run build
-
-# 3. Run unit & integration tests (executed under Electron's Node ABI)
-pnpm test
-
-# 4. Launch the Electron desktop app
-pnpm --filter @mydas/desktop start
-```
-
-Press **`Ctrl+N`** (or **`Cmd+N`**) inside the app to open Quick Entry. Use **Rebuild Index** in the sidebar at any time to regenerate `data/index.sqlite` cleanly from `data/ledger.jsonl`.
-
-> **Note on `better-sqlite3`:** The native binary is matched to Electron 34's Node ABI (`132`). `pnpm test` runs Vitest via [scripts/run-tests.mjs](./scripts/run-tests.mjs) using Electron's embedded Node runtime so tests and the desktop app share the same binary without rebuilding.
+- **Payment brand icons** compiled by [SnorSnor9998/Payment-Icon](https://github.com/SnorSnor9998/Payment-Icon). Individual bank, card network, and e-wallet logos remain trademarks of their respective owners (see [NOTICE](./NOTICE)).
+- **SQLite** via Node.js built-in `node:sqlite` (`DatabaseSync`) — zero native addon compilation required.
 
 ---
 
-## License
+## License & Legal
 
-See [LICENSE](./LICENSE).
+Licensed under the **Apache License, Version 2.0**.
+
+[LICENSE](./LICENSE) · [NOTICE](./NOTICE) · [TERMS.md](./TERMS.md) · [PRIVACY.md](./PRIVACY.md) · [PRD.md](./PRD.md)
