@@ -146,4 +146,4 @@ mydas/
 
 Licensed under the **Apache License, Version 2.0**.
 
-[LICENSE](./LICENSE) · [NOTICE](./NOTICE) · [TERMS.md](./TERMS.md) · [PRIVACY.md](./PRIVACY.md) · [PRD.md](./PRD.md)
+[LICENSE](./LICENSE) · [NOTICE](./NOTICE) · [TERMS.md](./TERMS.md) · [PRIVACY.md](./PRIVACY.md)
