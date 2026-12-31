@@ -456,7 +456,7 @@ export const PaymentCardVisual: React.FC<PaymentCardVisualProps> = ({
               <div
                 className={cn(
                   'h-full rounded-full transition-all',
-                  utilPct >= 75 ? 'bg-[#E57373]' : 'bg-[#B985D9]',
+                  utilPct >= 75 ? 'bg-[#E57373]' : 'bg-[#8452F2]',
                 )}
                 style={{ width: `${Math.max(utilPct, owedNum > 0 ? 4 : 0)}%` }}
               />

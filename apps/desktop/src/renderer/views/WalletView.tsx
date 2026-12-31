@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -106,6 +106,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const [selectedAccountPath, setSelectedAccountPath] = useState<string | null>(null);
   const [activeCardIdx, setActiveCardIdx] = useState(0);
   const [cardViewMode, setCardViewMode] = useState<'fan' | 'list'>('fan');
+  const cardDeckRef = useRef<HTMLDivElement | null>(null);
 
   // Detail-view state
   const [accountEntries, setAccountEntries] = useState<LedgerEntryRow[]>([]);
@@ -256,6 +257,22 @@ export const WalletView: React.FC<WalletViewProps> = ({
     () => accounts.filter((a) => a.kind === 'credit_card'),
     [accounts],
   );
+
+  // Non-passive wheel listener so scrolling over the card deck cycles cards
+  // WITHOUT scrolling the outer Wallet page.
+  useEffect(() => {
+    const el = cardDeckRef.current;
+    if (!el || cardViewMode !== 'fan' || creditCards.length <= 1) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) < 6 && Math.abs(e.deltaX) < 6) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dir = e.deltaY + e.deltaX > 0 ? 1 : -1;
+      setActiveCardIdx((prev) => (prev + dir + creditCards.length) % creditCards.length);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [cardViewMode, creditCards.length, selectedAccountPath]);
   const bankAccounts = useMemo(
     () => accounts.filter((a) => a.kind === 'checking' || a.kind === 'savings'),
     [accounts],
@@ -731,7 +748,6 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   // -------------------- WALLET OVERVIEW --------------------
   const safeCardIdx = Math.min(activeCardIdx, Math.max(0, creditCards.length - 1));
-  const mid = (creditCards.length - 1) / 2;
   const activeCard = creditCards[safeCardIdx] ?? null;
 
   return (
@@ -927,67 +943,82 @@ export const WalletView: React.FC<WalletViewProps> = ({
             </div>
           ) : (
             <>
-              <div
-                onWheel={(e) => {
-                  if (creditCards.length <= 1) return;
-                  if (Math.abs(e.deltaY) < 8 && Math.abs(e.deltaX) < 8) return;
-                  e.preventDefault();
-                  const dir = e.deltaY + e.deltaX > 0 ? 1 : -1;
-                  setActiveCardIdx((prev) => (prev + dir + creditCards.length) % creditCards.length);
-                }}
-                className="relative flex min-h-[268px] items-center justify-center overflow-x-clip py-6"
-              >
-                <div className="relative h-[200px] w-[320px]">
-                  {creditCards.map((card, idx) => {
-                    const isActive = idx === safeCardIdx;
-                    const offset = idx - mid;
-                    const spread = creditCards.length > 3 ? 62 : 84;
-                    const rotation = isActive ? 0 : offset * 6;
-                    const shiftX = isActive ? 0 : offset * spread;
-                    const shiftY = isActive ? -14 : 10 + Math.abs(offset) * 10;
-                    const scale = isActive ? 1 : 0.88;
-                    const zIndex = isActive ? 30 : 10 + (creditCards.length - Math.abs(idx - safeCardIdx));
-                    const balNum = Number(card.currentBalance ?? '0');
-                    const owedStr = balNum < 0 ? Math.abs(balNum).toFixed(2) : '0.00';
+              {(() => {
+                const CARD_H = 192;
+                const STEP_DEG = 9;
+                const STEP_Y = 30;
+                const maxSteps = Math.max(1, creditCards.length - 1);
+                // Fixed height so switching active card NEVER shifts surrounding layout
+                const stageHeight = CARD_H + maxSteps * 64 + 32;
+                return (
+                  <div
+                    ref={cardDeckRef}
+                    className="relative flex items-center justify-center overflow-hidden px-4 py-2 overscroll-contain"
+                    style={{ height: `${stageHeight}px` }}
+                  >
+                    <div
+                      className="relative w-full max-w-[324px] -translate-x-2"
+                      style={{ height: `${CARD_H}px` }}
+                    >
+                      {creditCards.map((card, idx) => {
+                        const isActive = idx === safeCardIdx;
+                        const delta = idx - safeCardIdx;
+                        const rot = delta * STEP_DEG;
+                        const ty = delta * STEP_Y;
+                        const tx = Math.abs(delta) * 8;
+                        const scale = isActive
+                          ? 1
+                          : Math.max(0.86, 0.96 - Math.abs(delta) * 0.03);
+                        const zIndex = isActive ? 30 : 20 - Math.abs(delta);
+                        const balNum = Number(card.currentBalance ?? '0');
+                        const owedStr = balNum < 0 ? Math.abs(balNum).toFixed(2) : '0.00';
 
-                    return (
-                      <button
-                        key={card.account}
-                        type="button"
-                        onClick={() => {
-                          if (isActive) {
-                            setSelectedAccountPath(card.account);
-                          } else {
-                            setActiveCardIdx(idx);
-                          }
-                        }}
-                        className="absolute inset-0 w-full cursor-pointer text-left transition-all duration-300 ease-[var(--ease-editorial)] focus:outline-none"
-                        style={{
-                          transform: `translate3d(${shiftX}px, ${shiftY}px, 0) rotate(${rotation}deg) scale(${scale})`,
-                          zIndex,
-                          opacity: isActive ? 1 : 0.72,
-                        }}
-                        aria-label={`Open ${card.label}`}
-                      >
-                        <PaymentCardVisual
-                          label={card.label}
-                          kind="credit_card"
-                          currency={card.currency}
-                          institution={card.institution}
-                          last4={card.last4}
-                          balance={owedStr}
-                          creditLimit={card.creditLimit}
-                          className={cn(
-                            isActive
-                              ? 'shadow-2xl border-white/18'
-                              : 'shadow-md border-white/10',
-                          )}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                        return (
+                          <button
+                            key={card.account}
+                            type="button"
+                            onClick={() => {
+                              if (isActive) {
+                                setSelectedAccountPath(card.account);
+                              } else {
+                                setActiveCardIdx(idx);
+                              }
+                            }}
+                            className="absolute inset-0 w-full cursor-pointer text-left focus:outline-none"
+                            style={{
+                              height: `${CARD_H}px`,
+                              transform: `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${scale})`,
+                              transformOrigin: '6% 50%',
+                              transition:
+                                'transform 300ms var(--ease-editorial), opacity 220ms ease',
+                              zIndex,
+                              opacity: isActive ? 1 : Math.max(0.72, 0.9 - Math.abs(delta) * 0.06),
+                              willChange: 'transform, opacity',
+                            }}
+                            aria-label={`Open ${card.label}`}
+                          >
+                            <PaymentCardVisual
+                              label={card.label}
+                              kind="credit_card"
+                              currency={card.currency}
+                              institution={card.institution}
+                              last4={card.last4}
+                              balance={owedStr}
+                              creditLimit={card.creditLimit}
+                              className={cn(
+                                'h-full',
+                                isActive
+                                  ? 'shadow-2xl border-white/18'
+                                  : 'shadow-md border-white/10',
+                              )}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {creditCards.length > 1 && (
                 <div className="mb-3 flex flex-wrap items-center justify-center gap-1.5">
