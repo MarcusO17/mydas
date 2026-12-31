@@ -546,20 +546,27 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
             {exceptions.length === 0 ? (
               <span className="font-mono text-[11px] text-muted-foreground/60">All 12 match</span>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {exceptions.map((ex) => (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {exceptions.map((ex, idx) => (
                   <button
                     key={ex.m}
                     type="button"
-                    className="float-mini inline-flex items-center gap-1.5 rounded-full border border-caution/25 bg-caution-subtle px-2 py-0.5 font-mono text-[11px] text-caution hover:opacity-90 active:scale-95 cursor-pointer"
+                    className={cn(
+                      'group/ex inline-flex items-baseline gap-1 font-mono text-[11px] tabular-nums transition-colors cursor-pointer',
+                      idx > 0 && 'border-l border-border pl-3',
+                    )}
                     onClick={() => {
                       setShowMonths(true);
                       setEditing({ category: row.category, month: ex.m });
                       setEditingValue(ex.val);
                     }}
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-caution" />
-                    {ex.label}: {formatCompact(ex.val)}
+                    <span className="font-sans text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground transition-colors group-hover/ex:text-accent">
+                      {ex.label}
+                    </span>
+                    <span className="border-b border-border-strong pb-[1px] font-medium text-foreground transition-colors group-hover/ex:border-accent group-hover/ex:text-accent">
+                      {formatCompact(ex.val)}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -632,8 +639,13 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
                       setEditingValue(valNum === 0 ? '' : val);
                     }}
                   >
-                    {isException && <span className="h-1.5 w-1.5 rounded-full bg-caution" />}
-                    {formatCompact(val)}
+                    <span
+                      className={cn(
+                        isException && 'border-b border-accent/60 pb-[1px] text-foreground',
+                      )}
+                    >
+                      {formatCompact(val)}
+                    </span>
                   </button>
                 )}
               </TableCell>
