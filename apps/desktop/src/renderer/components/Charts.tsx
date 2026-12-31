@@ -1,4 +1,14 @@
 import React, { useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type { CategoryBreakdownRow, MonthlyCashflowRow } from '@mydas/sdk';
 import { cn, formatCategoryLabel } from '@/lib/utils';
 
@@ -8,13 +18,65 @@ interface CashflowChartProps {
   maxBars?: number;
 }
 
+interface ChartDatum {
+  period: string;
+  label: string;
+  income: number;
+  expenses: number;
+  net: number;
+}
+
+interface CustomTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload: ChartDatum }>;
+  currency: string;
+}
+
+const CashflowTooltip: React.FC<CustomTooltipProps> = ({ active, payload, currency }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const d = payload[0].payload;
+  return (
+    <div className="rounded-[10px] border border-border-strong bg-popover/95 px-3 py-2 shadow-xl backdrop-blur-sm">
+      <div className="font-mono text-[10.5px] font-semibold text-foreground">
+        {d.period} · {currency}
+      </div>
+      <div className="mt-1.5 space-y-1 font-mono text-[11px] tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 font-sans text-muted-foreground">
+            <span className="h-2 w-2 rounded-full bg-inflow" />
+            Income
+          </span>
+          <span className="font-medium text-inflow">+{d.income.toFixed(2)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 font-sans text-muted-foreground">
+            <span className="h-2 w-2 rounded-full bg-outflow" />
+            Expenses
+          </span>
+          <span className="font-medium text-outflow">-{d.expenses.toFixed(2)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-1">
+          <span className="font-sans text-muted-foreground">Net</span>
+          <span
+            className={cn(
+              'font-semibold',
+              d.net > 0 ? 'text-inflow' : d.net < 0 ? 'text-outflow' : 'text-muted-foreground',
+            )}
+          >
+            {d.net >= 0 ? '+' : ''}
+            {d.net.toFixed(2)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const CashflowChart: React.FC<CashflowChartProps> = ({
   rows,
   currency,
   maxBars = 12,
 }) => {
-  const [hoveredPeriod, setHoveredPeriod] = useState<string | null>(null);
-
   if (rows.length === 0) {
     return (
       <div className="py-12 text-center text-xs text-muted-foreground">
@@ -23,164 +85,130 @@ export const CashflowChart: React.FC<CashflowChartProps> = ({
     );
   }
 
-  const recent = rows.slice(-maxBars);
-  const maxVal = Math.max(
-    1,
-    ...recent.flatMap((r) => [Math.abs(Number(r.income)), Math.abs(Number(r.expenses))]),
-  );
-  const avgIncome =
-    recent.reduce((acc, r) => acc + Math.abs(Number(r.income)), 0) / recent.length;
+  const data: ChartDatum[] = rows.slice(-maxBars).map((r) => {
+    const income = Math.abs(Number(r.income) || 0);
+    const expenses = Math.abs(Number(r.expenses) || 0);
+    return {
+      period: r.period,
+      label: r.period.slice(2),
+      income,
+      expenses,
+      net: income - expenses,
+    };
+  });
 
-  const width = 560;
-  const height = 228;
-  const padLeft = 48;
-  const padBottom = 30;
-  const padTop = 18;
-  const plotW = width - padLeft - 14;
-  const plotH = height - padTop - padBottom;
-  const groupW = plotW / recent.length;
-  const barW = Math.min(34, Math.max(16, groupW * 0.34));
-  const refY = padTop + plotH - (avgIncome / maxVal) * plotH;
+  const avgIncome = data.reduce((acc, r) => acc + r.income, 0) / data.length;
 
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className="block h-auto max-h-[220px] xl:max-h-[245px] w-full"
-      preserveAspectRatio="xMidYMid meet"
-      role="img"
-      aria-label="Cash Flow Gradient Bar Chart"
-    >
-      <defs>
-        <linearGradient id="cashFlowLime" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.95" />
-          <stop offset="55%" stopColor="var(--accent)" stopOpacity="0.35" />
-          <stop offset="100%" stopColor="var(--card)" stopOpacity="0.06" />
-        </linearGradient>
-        <linearGradient id="cashFlowOutflow" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--muted-foreground)" stopOpacity="0.55" />
-          <stop offset="100%" stopColor="var(--card)" stopOpacity="0.08" />
-        </linearGradient>
-      </defs>
+    <div className="flex flex-col gap-2">
+      {/* Compact Legend */}
+      <div className="flex items-center justify-end gap-4 text-[11px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-inflow" />
+          Income
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-outflow" />
+          Expenses
+        </span>
+        {avgIncome > 0 && (
+          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums">
+            <span className="h-0 w-3 border-t border-dashed border-accent" />
+            avg {avgIncome >= 1000 ? `${(avgIncome / 1000).toFixed(1)}k` : Math.round(avgIncome)}
+          </span>
+        )}
+      </div>
 
-      {[0, 0.5, 1].map((t) => {
-        const y = padTop + plotH * (1 - t);
-        const val = Math.round(maxVal * t);
-        return (
-          <g key={t}>
-            <line
-              x1={padLeft}
-              y1={y}
-              x2={width - 10}
-              y2={y}
+      {/* Responsive Recharts Dual Line + Area Chart */}
+      <div className="h-[210px] xl:h-[235px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+            <defs>
+              <linearGradient id="mydasIncomeFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--inflow)" stopOpacity={0.34} />
+                <stop offset="95%" stopColor="var(--inflow)" stopOpacity={0.02} />
+              </linearGradient>
+              <linearGradient id="mydasExpenseFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--outflow)" stopOpacity={0.28} />
+                <stop offset="95%" stopColor="var(--outflow)" stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+
+            <CartesianGrid
               stroke="var(--border)"
-              strokeWidth="1"
-              strokeOpacity="0.7"
+              strokeDasharray="3 4"
+              vertical={false}
+              strokeOpacity={0.75}
             />
-            <text
-              x={padLeft - 8}
-              y={y + 3.5}
-              textAnchor="end"
-              fill="var(--muted-foreground)"
-              fontSize="10"
-              fontFamily="ui-monospace, monospace"
-            >
-              {val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val}
-            </text>
-          </g>
-        );
-      })}
 
-      {/* Dashed reference line for average monthly income */}
-      {avgIncome > 0 && (
-        <line
-          x1={padLeft}
-          y1={refY}
-          x2={width - 10}
-          y2={refY}
-          stroke="var(--accent)"
-          strokeDasharray="4 4"
-          strokeOpacity="0.55"
-          strokeWidth="1"
-        />
-      )}
-
-      {recent.map((r, i) => {
-        const cx = padLeft + i * groupW + groupW / 2;
-        const incH = Math.max(4, (Math.abs(Number(r.income)) / maxVal) * plotH);
-        const expH = Math.max(4, (Math.abs(Number(r.expenses)) / maxVal) * plotH);
-        const isHovered = hoveredPeriod === r.period;
-        const isDimmed = hoveredPeriod !== null && !isHovered;
-        const barStyle: React.CSSProperties = {
-          animationDelay: `${i * 35}ms`,
-          opacity: isDimmed ? 0.55 : 1,
-          filter: isHovered ? 'brightness(1.12)' : undefined,
-        };
-        return (
-          <g
-            key={r.period}
-            className="cursor-pointer"
-            onMouseEnter={() => setHoveredPeriod(r.period)}
-            onMouseLeave={() => setHoveredPeriod(null)}
-          >
-            <rect
-              x={padLeft + i * groupW}
-              y={padTop}
-              width={groupW}
-              height={plotH + padBottom}
-              fill="transparent"
+            <XAxis
+              dataKey="label"
+              axisLine={false}
+              tickLine={false}
+              tickMargin={8}
+              tick={{ fill: 'var(--muted-foreground)', fontSize: 10.5, fontFamily: 'var(--font-mono)' }}
             />
-            <rect
-              className="chart-bar"
-              x={cx - barW - 3}
-              y={padTop + plotH - incH}
-              width={barW}
-              height={incH}
-              fill="url(#cashFlowLime)"
-              rx="8"
-              style={barStyle}
-            >
-              <title>{`${r.period} Income: ${r.income} ${currency}`}</title>
-            </rect>
-            <rect
-              className="chart-bar"
-              x={cx + 3}
-              y={padTop + plotH - expH}
-              width={barW}
-              height={expH}
-              fill="url(#cashFlowOutflow)"
-              rx="8"
-              style={{
-                ...barStyle,
-                animationDelay: `${i * 35 + 25}ms`,
-              }}
-            >
-              <title>{`${r.period} Expenses: ${r.expenses} ${currency}`}</title>
-            </rect>
-            <text
-              x={cx}
-              y={height - 10}
-              textAnchor="middle"
-              fill={isHovered ? 'var(--foreground)' : 'var(--muted-foreground)'}
-              fontSize="10.5"
-              fontWeight={isHovered ? 600 : 400}
-              fontFamily="ui-monospace, monospace"
-              style={{ transition: 'fill 160ms ease' }}
-            >
-              {r.period.slice(2)}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
+
+            <YAxis
+              axisLine={false}
+              tickLine={false}
+              tickCount={4}
+              tickFormatter={(v: number) =>
+                v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k` : String(Math.round(v))
+              }
+              tick={{ fill: 'var(--muted-foreground)', fontSize: 10, fontFamily: 'var(--font-mono)' }}
+            />
+
+            <Tooltip
+              content={<CashflowTooltip currency={currency} />}
+              cursor={{ stroke: 'var(--border-strong)', strokeWidth: 1, strokeDasharray: '4 4' }}
+            />
+
+            {avgIncome > 0 && (
+              <ReferenceLine
+                y={avgIncome}
+                stroke="var(--accent)"
+                strokeDasharray="4 4"
+                strokeOpacity={0.7}
+              />
+            )}
+
+            <Area
+              type="monotone"
+              dataKey="income"
+              stroke="var(--inflow)"
+              strokeWidth={2.5}
+              fill="url(#mydasIncomeFill)"
+              dot={{ r: 3.5, fill: 'var(--card)', stroke: 'var(--inflow)', strokeWidth: 2 }}
+              activeDot={{ r: 6, fill: 'var(--inflow)', stroke: 'var(--card)', strokeWidth: 2.5 }}
+              animationDuration={550}
+              animationEasing="ease-out"
+            />
+
+            <Area
+              type="monotone"
+              dataKey="expenses"
+              stroke="var(--outflow)"
+              strokeWidth={2.5}
+              fill="url(#mydasExpenseFill)"
+              dot={{ r: 3.5, fill: 'var(--card)', stroke: 'var(--outflow)', strokeWidth: 2 }}
+              activeDot={{ r: 6, fill: 'var(--outflow)', stroke: 'var(--card)', strokeWidth: 2.5 }}
+              animationDuration={650}
+              animationEasing="ease-out"
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
   );
 };
 
 const DONUT_COLORS = [
   'var(--accent)',
-  'var(--savings)',
+  'var(--inflow)',
   'var(--caution)',
   'var(--outflow)',
-  'var(--muted-foreground)',
+  '#64748B',
 ];
 
 interface SpendingDonutProps {
