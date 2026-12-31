@@ -2,7 +2,7 @@
  * Tier 2 early-exit nearest neighbor lookup (exact -> FTS5 trigram + Dice)
  * with Tier 3 feature-hashed logistic regression fallback.
  */
-import type Database from 'better-sqlite3';
+import type { DatabaseSync } from 'node:sqlite';
 import {
   predictMerchantClassifier,
   type RankedCategoryPrediction,
@@ -133,7 +133,7 @@ function buildRowSuggestion(
   };
 }
 
-function loadModelFromDb(db: Database.Database): SerializedClassifierModel | null {
+function loadModelFromDb(db: DatabaseSync): SerializedClassifierModel | null {
   try {
     const row = db
       .prepare("SELECT model_json FROM autofill_model WHERE id = 'default'")
@@ -145,7 +145,7 @@ function loadModelFromDb(db: Database.Database): SerializedClassifierModel | nul
   }
 }
 
-function queryTrigramCandidates(db: Database.Database, canonical: string): string[] {
+function queryTrigramCandidates(db: DatabaseSync, canonical: string): string[] {
   if (canonical.length < 3) return [];
 
   const stmt = db.prepare(
@@ -180,7 +180,7 @@ function queryTrigramCandidates(db: Database.Database, canonical: string): strin
  * 3. Feature-hashed logistic regression fallback
  */
 export function suggestEntry(
-  db: Database.Database,
+  db: DatabaseSync,
   input: SuggestEntryInput,
   cachedModel?: SerializedClassifierModel | null,
 ): EntrySuggestion | null {
@@ -345,7 +345,7 @@ export function suggestEntry(
  * prefix consolidation derived purely from the user's ledger history.
  */
 export function getPayeeCompletions(
-  db: Database.Database,
+  db: DatabaseSync,
   query: string,
   opts?: { limit?: number; referenceDate?: string; maxAgeDays?: number },
 ): PayeeCompletionOption[] {

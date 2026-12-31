@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import { getCategoryPrefix, isValidDecimalString, toDecimal } from '@mydas/core';
 import type { LedgerEvent } from '@mydas/core';
 import {
@@ -230,7 +230,7 @@ ORDER BY p.effective_date ASC, p.event_id ASC;
  */
 export class SqliteIndex {
   public readonly dbPath: string;
-  private db: Database.Database;
+  private db: DatabaseSync;
   private cachedModel: SerializedClassifierModel | null | undefined = undefined;
 
   constructor(dbPath: string) {
@@ -239,9 +239,9 @@ export class SqliteIndex {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    this.db = new Database(this.dbPath);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('foreign_keys = ON');
+    this.db = new DatabaseSync(this.dbPath);
+    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec('PRAGMA foreign_keys = ON;');
     this.ensureSchema();
   }
 
@@ -381,9 +381,25 @@ export class SqliteIndex {
     }
   }
 
-  /** Returns the raw Database instance for read queries. */
-  getDatabase(): Database.Database {
+  /** Returns the raw DatabaseSync instance for read queries. */
+  getDatabase(): DatabaseSync {
     return this.db;
+  }
+
+  private runInTransaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // ignore rollback error if transaction already closed
+      }
+      throw err;
+    }
   }
 
   /**
@@ -391,7 +407,7 @@ export class SqliteIndex {
    * (in ingestion order from ledger.jsonl).
    */
   rebuild(events: LedgerEvent[]): { eventCount: number; postingCount: number } {
-    const rebuildTx = this.db.transaction((allEvents: LedgerEvent[]) => {
+    return this.runInTransaction(() => {
       this.db.exec(`
         DROP VIEW IF EXISTS v_spending_trend;
         DROP VIEW IF EXISTS v_category_breakdown;
@@ -413,25 +429,22 @@ export class SqliteIndex {
       this.db.exec(SCHEMA_SQL);
 
       let postingCount = 0;
-      for (const event of allEvents) {
+      for (const event of events) {
         postingCount += this.insertEventInternal(event);
       }
       this.rebuildAutofillIndex();
-      return { eventCount: allEvents.length, postingCount };
+      return { eventCount: events.length, postingCount };
     });
-
-    return rebuildTx(events);
   }
 
   /** Incrementally indexes a newly appended event inside a transaction. */
   indexEvent(event: LedgerEvent): void {
-    const tx = this.db.transaction((ev: LedgerEvent) => {
-      this.insertEventInternal(ev);
-      if (ev.type === 'transaction' || ev.type === 'correction') {
+    this.runInTransaction(() => {
+      this.insertEventInternal(event);
+      if (event.type === 'transaction' || event.type === 'correction') {
         this.rebuildAutofillIndex();
       }
     });
-    tx(event);
   }
 
   /**
@@ -823,7 +836,7 @@ export class SqliteIndex {
   }
 
   close(): void {
-    if (this.db.open) {
+    if (this.db.isOpen) {
       this.db.close();
     }
   }

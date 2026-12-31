@@ -2,6 +2,9 @@
   "name": "@mydas/desktop",
   "version": "1.0.0",
   "private": true,
+  "license": "Apache-2.0",
+  "author": "mydas contributors",
+  "description": "Local-first personal financial ledger desktop app",
   "type": "module",
   "main": "./dist/main/index.js",
   "scripts": {
@@ -11,7 +14,8 @@
     "build:renderer": "vite build",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "dev:renderer": "vite",
-    "start": "node scripts/start.mjs"
+    "start": "node scripts/start.mjs",
+    "dist:win": "pnpm run build && electron-builder --win"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^6.0.1",
@@ -43,7 +47,8 @@
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^34.2.0",
+    "electron": "^37.10.3",
+    "electron-builder": "^26.18.0",
     "vite": "^6.1.0"
   }
 }

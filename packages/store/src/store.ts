@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type Database from 'better-sqlite3';
+import type { DatabaseSync } from 'node:sqlite';
 import type { LedgerEvent, NewLedgerEvent } from '@mydas/core';
 import { generateUlid } from '@mydas/core';
 import { JsonlLedgerLog } from './jsonl.js';
@@ -92,8 +92,8 @@ export class MydasStore {
     };
   }
 
-  /** Returns the underlying better-sqlite3 Database instance for read queries. */
-  getDb(): Database.Database {
+  /** Returns the underlying node:sqlite DatabaseSync instance for read queries. */
+  getDb(): DatabaseSync {
     return this.index.getDatabase();
   }
 
