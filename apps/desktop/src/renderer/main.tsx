@@ -12,6 +12,23 @@ import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles.css';
 
+window.addEventListener('error', (event) => {
+  void window.mydasWindow?.reportCrash({
+    source: 'renderer:error',
+    message: event.message || 'Unhandled window error',
+    stack: event.error instanceof Error ? event.error.stack : `${event.filename}:${event.lineno}:${event.colno}`,
+  });
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason;
+  void window.mydasWindow?.reportCrash({
+    source: 'renderer:unhandledrejection',
+    message: reason instanceof Error ? reason.message : String(reason),
+    stack: reason instanceof Error ? reason.stack : undefined,
+  });
+});
+
 const container = document.getElementById('root');
 if (!container) {
   throw new Error('Root element not found');

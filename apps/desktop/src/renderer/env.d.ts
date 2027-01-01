@@ -10,6 +10,8 @@ export interface MydasWindowControls {
   exportBackup: () => Promise<
     { ok: true; path: string } | { ok: false; canceled?: boolean; error?: string }
   >;
+  reportCrash: (payload: { source: string; message: string; stack?: string }) => Promise<string | null>;
+  openCrashLogs: () => Promise<string>;
 }
 
 declare global {

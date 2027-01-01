@@ -37,6 +37,9 @@ const windowControls = {
     ipcRenderer.invoke('mydas:backup:export') as Promise<
       { ok: true; path: string } | { ok: false; canceled?: boolean; error?: string }
     >,
+  reportCrash: (payload: { source: string; message: string; stack?: string }) =>
+    ipcRenderer.invoke('mydas:crash:report', payload) as Promise<string | null>,
+  openCrashLogs: () => ipcRenderer.invoke('mydas:crash:openLogs') as Promise<string>,
 };
 
 contextBridge.exposeInMainWorld('mydas', api);

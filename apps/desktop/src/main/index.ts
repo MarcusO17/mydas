@@ -45,12 +45,61 @@ let mainWindow: BrowserWindow | null = null;
 let store: MydasStore | null = null;
 let sdk: MydasSdk | null = null;
 
+const MAX_CRASH_LOG_BYTES = 2 * 1024 * 1024; // 2 MB rotation threshold
+
+function getCrashLogPath(): string {
+  return path.join(resolveDataDir(), 'logs', 'crash.log');
+}
+
+function formatCrashDetail(err: unknown): string {
+  if (err instanceof Error) {
+    return `${err.name}: ${err.message}${err.stack ? `\n${err.stack}` : ''}`;
+  }
+  if (typeof err === 'string') return err;
+  try {
+    return JSON.stringify(err, null, 2);
+  } catch {
+    return String(err);
+  }
+}
+
+function appendCrashLog(source: string, err: unknown): string | null {
+  try {
+    const logPath = getCrashLogPath();
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    if (fs.existsSync(logPath)) {
+      const stat = fs.statSync(logPath);
+      if (stat.size > MAX_CRASH_LOG_BYTES) {
+        const rotated = `${logPath}.1`;
+        if (fs.existsSync(rotated)) fs.unlinkSync(rotated);
+        fs.renameSync(logPath, rotated);
+      }
+    }
+    const header = [
+      '='.repeat(72),
+      `[${new Date().toISOString()}] ${source}`,
+      `app=${app.getVersion()} electron=${process.versions.electron} node=${process.versions.node} os=${process.platform}/${process.arch}`,
+    ].join('\n');
+    fs.appendFileSync(logPath, `${header}\n${formatCrashDetail(err)}\n\n`, 'utf8');
+    return logPath;
+  } catch (writeErr) {
+    console.error('[mydas] Failed to write crash log:', writeErr);
+    return null;
+  }
+}
+
 process.on('uncaughtException', (err) => {
   console.error('[mydas] Uncaught exception:', err);
+  appendCrashLog('main:uncaughtException', err);
 });
 
 process.on('unhandledRejection', (reason) => {
   console.error('[mydas] Unhandled rejection:', reason);
+  appendCrashLog('main:unhandledRejection', reason);
+});
+
+app.on('child-process-gone', (_event, details) => {
+  appendCrashLog('app:child-process-gone', details);
 });
 
 function isAllowedLocalDevUrl(rawUrl: string): boolean {
@@ -286,6 +335,29 @@ function registerIpcHandlers(): void {
     assertValidSender(event);
     return mainWindow?.isMaximized() ?? false;
   });
+
+  ipcMain.handle(
+    'mydas:crash:report',
+    (event, payload: { source?: unknown; message?: unknown; stack?: unknown }) => {
+      assertValidSender(event);
+      const source =
+        typeof payload?.source === 'string' && payload.source.trim()
+          ? payload.source.trim().slice(0, 80)
+          : 'renderer';
+      const message =
+        typeof payload?.message === 'string' ? payload.message : 'Unknown renderer error';
+      const stack = typeof payload?.stack === 'string' ? payload.stack : '';
+      return appendCrashLog(source, stack ? `${message}\n${stack}` : message);
+    },
+  );
+
+  ipcMain.handle('mydas:crash:openLogs', async (event) => {
+    assertValidSender(event);
+    const logsDir = path.dirname(getCrashLogPath());
+    fs.mkdirSync(logsDir, { recursive: true });
+    await shell.openPath(logsDir);
+    return logsDir;
+  });
 }
 
 function resolveAppIconPath(): string | undefined {
@@ -320,6 +392,9 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('render-process-gone', (_ev, details) => {
+    appendCrashLog('renderer:render-process-gone', details);
+  });
   mainWindow.webContents.on('will-navigate', (ev, url) => {
     if (!url.startsWith('file://') && !isAllowedLocalDevUrl(url)) {
       ev.preventDefault();
