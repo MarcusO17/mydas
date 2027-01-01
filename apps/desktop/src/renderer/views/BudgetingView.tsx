@@ -1,10 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  GripVertical,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { classifyExpenseGroup, inferMonthlyBaseline } from '@mydas/module-planning';
-import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
+import { COMMON_ACCOUNTS } from '@mydas/module-tracking';
 import type { AnnualBudgetPlanResult, AnnualBudgetRow, BudgetGroupConfig } from '@mydas/sdk';
+import { CategoryImportWizard } from '@/components/CategoryImportWizard';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -31,12 +48,29 @@ const QUARTER_END_MONTHS = new Set<string>(['03', '06', '09']);
 
 const DEFAULT_GROUP_CONFIG: BudgetGroupConfig = {
   incomeLabel: 'Income',
-  savingsLabel: 'Savings & Wealth',
+  savingsLabel: 'Savings',
   expenseGroups: [
     { id: 'fixed', label: 'Fixed Commitments' },
     { id: 'variable', label: 'Variable Lifestyle' },
   ],
 };
+
+const GROUP_COLOR_PALETTE = [
+  { name: 'Emerald', hex: '#10B981' },
+  { name: 'Blue', hex: '#2563EB' },
+  { name: 'Violet', hex: '#5F1EEC' },
+  { name: 'Coral', hex: '#EF4444' },
+  { name: 'Amber', hex: '#D97706' },
+  { name: 'Teal', hex: '#0D9488' },
+  { name: 'Rose', hex: '#E11D48' },
+  { name: 'Indigo', hex: '#4F46E5' },
+  { name: 'Sky', hex: '#0284C7' },
+  { name: 'Slate', hex: '#64748B' },
+] as const;
+
+const NEW_GROUP_PRESETS = ['Fixed Bills', 'Variable', 'Subscriptions', '50/30/20'] as const;
+
+const FALLBACK_EXPENSE_COLORS = ['#5F1EEC', '#D97706', '#EF4444', '#0D9488', '#4F46E5', '#E11D48'];
 
 function slugifyGroupId(label: string): string {
   const base = label
@@ -81,7 +115,7 @@ interface BudgetingViewProps {
 export const BudgetingView: React.FC<BudgetingViewProps> = ({
   defaultYear,
   currency,
-  onChangeCurrency,
+  onChangeCurrency: _onChangeCurrency,
   refreshToken,
   onNotify,
   onDataChanged,
@@ -95,6 +129,26 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
       })?.rows[0] ?? null,
   );
   const [showMonths, setShowMonths] = useState(false);
+  const [viewMode, setViewMode] = useState<'groups' | 'table'>(() => {
+    try {
+      const saved = window.localStorage.getItem('mydas.budgetViewMode');
+      return saved === 'table' ? 'table' : 'groups';
+    } catch {
+      return 'groups';
+    }
+  });
+  const [draggingCat, setDraggingCat] = useState<string | null>(null);
+  const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
+  const [recentlyDroppedCat, setRecentlyDroppedCat] = useState<string | null>(null);
+
+  const changeViewMode = (next: 'groups' | 'table') => {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem('mydas.budgetViewMode', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const groupConfig: BudgetGroupConfig = plan?.groupConfig ?? DEFAULT_GROUP_CONFIG;
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
@@ -105,6 +159,25 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
   const [inlineCatAmount, setInlineCatAmount] = useState('');
   const [addingGroup, setAddingGroup] = useState(false);
   const [newGroupLabel, setNewGroupLabel] = useState('');
+  const [newGroupColor, setNewGroupColor] = useState<string>(GROUP_COLOR_PALETTE[2].hex);
+  const [colorPickerFor, setColorPickerFor] = useState<string | null>(null);
+  const [renamingCategory, setRenamingCategory] = useState<string | null>(null);
+  const [renamingCategoryValue, setRenamingCategoryValue] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [clearAllOpen, setClearAllOpen] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
+
+  const displayCategoryLabel = (category: string): string => {
+    const custom = groupConfig.categoryLabels?.[category];
+    return custom && custom.trim().length > 0 ? custom.trim() : formatCategoryLabel(category);
+  };
+
+  const getGroupColor = (sectionKey: string, idx = 0): string => {
+    if (sectionKey === 'income') return groupConfig.incomeColor || '#10B981';
+    if (sectionKey === 'savings') return groupConfig.savingsColor || '#2563EB';
+    const found = groupConfig.expenseGroups.find((g) => g.id === sectionKey);
+    return found?.color || FALLBACK_EXPENSE_COLORS[idx % FALLBACK_EXPENSE_COLORS.length];
+  };
 
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [editingValue, setEditingValue] = useState('');
@@ -113,14 +186,50 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
     const res = await mydas.write({
       kind: 'save_budget_groups',
       incomeLabel: next.incomeLabel,
+      incomeColor: next.incomeColor,
       savingsLabel: next.savingsLabel,
+      savingsColor: next.savingsColor,
       expenseGroups: next.expenseGroups,
+      categoryLabels: next.categoryLabels,
     });
     if (!res.ok) {
       onNotify(`Error: ${res.error}`);
       return;
     }
     onDataChanged();
+  };
+
+  const handleSetGroupColor = async (sectionKey: string, color: string) => {
+    setColorPickerFor(null);
+    const next: BudgetGroupConfig =
+      sectionKey === 'income'
+        ? { ...groupConfig, incomeColor: color }
+        : sectionKey === 'savings'
+          ? { ...groupConfig, savingsColor: color }
+          : {
+              ...groupConfig,
+              expenseGroups: groupConfig.expenseGroups.map((g) =>
+                g.id === sectionKey ? { ...g, color } : g,
+              ),
+            };
+    await persistGroupConfig(next);
+  };
+
+  const commitRenameCategory = async (category: string) => {
+    const clean = renamingCategoryValue.trim();
+    setRenamingCategory(null);
+    const prevLabels = { ...(groupConfig.categoryLabels ?? {}) };
+    if (!clean) {
+      if (prevLabels[category]) {
+        delete prevLabels[category];
+        await persistGroupConfig({ ...groupConfig, categoryLabels: prevLabels });
+      }
+      return;
+    }
+    if (prevLabels[category] === clean) return;
+    prevLabels[category] = clean;
+    await persistGroupConfig({ ...groupConfig, categoryLabels: prevLabels });
+    onNotify(`Renamed category → ${clean}`);
   };
 
   useEffect(() => {
@@ -194,7 +303,7 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
     setAddingGroup(false);
     await persistGroupConfig({
       ...groupConfig,
-      expenseGroups: [...groupConfig.expenseGroups, { id, label: clean }],
+      expenseGroups: [...groupConfig.expenseGroups, { id, label: clean, color: newGroupColor }],
     });
     onNotify(`Added group: ${clean}`);
   };
@@ -217,6 +326,46 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
       expenseGroups: groupConfig.expenseGroups.filter((g) => g.id !== groupId),
     });
     if (addingInSection === groupId) setAddingInSection(null);
+  };
+
+  const handleDeleteCategory = async (category: string) => {
+    await mydas.write({ kind: 'define_category', category, archived: true });
+    onNotify(`Removed ${displayCategoryLabel(category)}`);
+    onDataChanged();
+  };
+
+  const handleClearSection = async (section: 'income' | 'savings') => {
+    const targets = section === 'income' ? incomeRows : savingsRows;
+    if (targets.length === 0) return;
+    for (const row of targets) {
+      await mydas.write({ kind: 'define_category', category: row.category, archived: true });
+    }
+    const label = section === 'income' ? groupConfig.incomeLabel : groupConfig.savingsLabel;
+    onNotify(`Cleared ${targets.length} categories from ${label}`);
+    onDataChanged();
+  };
+
+  const handleClearAllCategories = async () => {
+    const activeCats = (plan?.rows ?? []).map((r) => r.category);
+    setClearingAll(true);
+    try {
+      for (const cat of activeCats) {
+        await mydas.write({ kind: 'define_category', category: cat, archived: true });
+      }
+      await persistGroupConfig({
+        ...groupConfig,
+        categoryLabels: {},
+      });
+      setClearAllOpen(false);
+      onNotify(
+        activeCats.length > 0
+          ? `Removed ${activeCats.length} categories. Past ledger entries were kept.`
+          : 'No active categories to remove.',
+      );
+      onDataChanged();
+    } finally {
+      setClearingAll(false);
+    }
   };
 
   const saveCell = async (category: string, targetPeriod: string, amountStr: string) => {
@@ -324,6 +473,16 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
   const incomeRows = (plan?.rows ?? []).filter((r) => r.section === 'income');
   const allExpenseRows = (plan?.rows ?? []).filter((r) => r.section === 'expenses');
   const savingsRows = (plan?.rows ?? []).filter((r) => r.section === 'savings');
+  const expenseRowsByGroup = new Map<string, AnnualBudgetRow[]>();
+  for (const g of groupConfig.expenseGroups) {
+    expenseRowsByGroup.set(g.id, []);
+  }
+  for (const row of allExpenseRows) {
+    const gid = resolveExpenseGroupId(row);
+    const list = expenseRowsByGroup.get(gid) ?? [];
+    list.push(row);
+    expenseRowsByGroup.set(gid, list);
+  }
   const balancedMonthsCount = plan
     ? MONTHS.filter((m) => Math.abs(Number(plan.monthlyUnassigned[m])) < 0.01).length
     : 0;
@@ -482,17 +641,37 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
       <TableRow key={row.category}>
         <TableCell
           className="sticky left-0 min-w-[220px] bg-card py-1.5 border-r"
-          title={formatCategoryLabel(row.category)}
+          title="Double-click to rename category"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-sans text-[13px] font-medium">
-              {formatCategoryLabel(row.category)}
-              {baseline === null && Number(row.total) > 0 && (
-                <span className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground">
-                  scheduled
-                </span>
-              )}
-            </span>
+            {renamingCategory === row.category ? (
+              <Input
+                className="h-6 w-40 text-xs font-medium"
+                value={renamingCategoryValue}
+                autoFocus
+                onChange={(e) => setRenamingCategoryValue(e.target.value)}
+                onBlur={() => void commitRenameCategory(row.category)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void commitRenameCategory(row.category);
+                  else if (e.key === 'Escape') setRenamingCategory(null);
+                }}
+              />
+            ) : (
+              <span
+                className="cursor-text font-sans text-[13px] font-medium"
+                onDoubleClick={() => {
+                  setRenamingCategory(row.category);
+                  setRenamingCategoryValue(displayCategoryLabel(row.category));
+                }}
+              >
+                {displayCategoryLabel(row.category)}
+                {baseline === null && Number(row.total) > 0 && (
+                  <span className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground">
+                    scheduled
+                  </span>
+                )}
+              </span>
+            )}
             {isExpense && groupConfig.expenseGroups.length > 1 && (
               <Select
                 value={currentGroupId ?? ''}
@@ -706,34 +885,234 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
     );
   };
 
+  const handleDropCategoryOnGroup = async (targetGroupId: string) => {
+    setDragOverGroupId(null);
+    if (!draggingCat) return;
+    const cat = draggingCat;
+    setDraggingCat(null);
+    const currentRow = allExpenseRows.find((r) => r.category === cat);
+    const currentGroup = currentRow ? resolveExpenseGroupId(currentRow) : null;
+    if (currentGroup === targetGroupId) return;
+    setRecentlyDroppedCat(cat);
+    window.setTimeout(() => {
+      setRecentlyDroppedCat((prev) => (prev === cat ? null : prev));
+    }, 460);
+    await handleMoveCategoryGroup(cat, targetGroupId);
+  };
+
+  const renderColorSwatchPicker = (sectionKey: string, currentColor: string) => (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setColorPickerFor((prev) => (prev === sectionKey ? null : sectionKey))}
+        title="Pick group color"
+        aria-label="Pick group color"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border transition-transform hover:scale-110 cursor-pointer"
+        style={{ backgroundColor: currentColor }}
+      />
+      {colorPickerFor === sectionKey && (
+        <div
+          className="popover-in absolute left-0 top-6 z-30 flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-1.5 shadow-lg"
+          onMouseLeave={() => setColorPickerFor(null)}
+        >
+          {GROUP_COLOR_PALETTE.map((c, idx) => (
+            <button
+              key={c.hex}
+              type="button"
+              title={c.name}
+              onClick={() => void handleSetGroupColor(sectionKey, c.hex)}
+              className={cn(
+                'swatch-in h-4 w-4 rounded-full transition-transform duration-150 hover:scale-120 cursor-pointer',
+                currentColor.toLowerCase() === c.hex.toLowerCase() &&
+                  'ring-2 ring-foreground ring-offset-1 ring-offset-card',
+              )}
+              style={{
+                backgroundColor: c.hex,
+                animationDelay: `${idx * 18}ms`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderGroupTitle = (sectionKey: string, label: string, color: string) => (
+    <div className="flex min-w-0 items-center gap-2">
+      {renderColorSwatchPicker(sectionKey, color)}
+      {renamingKey === sectionKey ? (
+        <Input
+          className="h-7 w-40 text-xs font-semibold"
+          value={renamingValue}
+          autoFocus
+          onChange={(e) => setRenamingValue(e.target.value)}
+          onBlur={() => void commitRenameSection(sectionKey)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void commitRenameSection(sectionKey);
+            else if (e.key === 'Escape') setRenamingKey(null);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setRenamingKey(sectionKey);
+            setRenamingValue(label);
+          }}
+          title="Click to rename"
+          className="group/title inline-flex min-w-0 items-center gap-1.5 text-left text-sm font-semibold cursor-pointer"
+          style={{ color }}
+        >
+          <span className="truncate">{label}</span>
+          <Pencil className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/title:opacity-60" />
+        </button>
+      )}
+    </div>
+  );
+
+  const renderLollipopAddGroup = () => (
+    <div className="flex items-center justify-center gap-3 py-1.5">
+      <span className="h-px flex-1 bg-border" />
+      {addingGroup ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void commitAddGroup();
+          }}
+          className="popover-in inline-flex flex-wrap items-center gap-2 rounded-full border border-accent bg-card py-1 pl-1 pr-2 shadow-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setAddingGroup(false)}
+            aria-label="Cancel new group"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+          <input
+            className="w-44 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            placeholder="New group (e.g. Fixed Bills)"
+            value={newGroupLabel}
+            autoFocus
+            onChange={(e) => setNewGroupLabel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setAddingGroup(false);
+            }}
+          />
+          <div className="flex items-center gap-1 border-l border-border pl-2">
+            {GROUP_COLOR_PALETTE.slice(0, 8).map((c) => (
+              <button
+                key={c.hex}
+                type="button"
+                title={c.name}
+                onClick={() => setNewGroupColor(c.hex)}
+                className={cn(
+                  'h-3.5 w-3.5 rounded-full transition-transform hover:scale-125 cursor-pointer',
+                  newGroupColor === c.hex &&
+                    'ring-2 ring-foreground ring-offset-1 ring-offset-card',
+                )}
+                style={{ backgroundColor: c.hex }}
+              />
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1 border-l border-border pl-2">
+            {NEW_GROUP_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setNewGroupLabel(preset)}
+                className="rounded-full border border-border px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-accent hover:text-foreground cursor-pointer"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <button
+            type="submit"
+            className="rounded-full bg-accent px-3 py-0.5 text-[11px] font-medium text-accent-foreground transition-opacity hover:opacity-90 cursor-pointer"
+          >
+            Add
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAddingGroup(true)}
+          title="New group"
+          aria-label="New group"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-all duration-150 hover:scale-110 hover:border-accent hover:text-accent cursor-pointer"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
+
   return (
     <div className="space-y-5">
       <div
-        className="motion-stagger flex flex-wrap items-end justify-between gap-4 border-b pb-5"
+        className="motion-stagger flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4"
         style={{ '--stagger-index': 0 } as React.CSSProperties}
       >
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Budget</h1>
-          <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
-            Annual {planYear} baseline &amp; exceptions · {currency}
+          <h1 className="text-2xl font-semibold tracking-tight">Categories</h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {viewMode === 'groups'
+              ? 'Organize categories into groups · switch to Table for optional monthly caps'
+              : `Annual ${planYear} baseline & exceptions · double-click to rename`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
-            onClick={() => {
-              setShowMonths((s) => !s);
-              setEditing(null);
-            }}
+            size="sm"
+            className="h-8 text-xs"
+            onClick={() => setImportOpen(true)}
           >
-            <ChevronRight
-              className={cn(
-                'h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)]',
-                showMonths && 'rotate-90',
-              )}
-            />
-            {showMonths ? 'Hide Jan–Dec' : 'Show Jan–Dec'}
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Import CSV
           </Button>
+          {(plan?.rows ?? []).length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs text-muted-foreground hover:text-destructive"
+              onClick={() => setClearAllOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete all
+            </Button>
+          )}
+
+          {/* Calm mode toggle: Groups (simple) vs Table (monthly budgets) */}
+          <div className="inline-flex rounded-full border border-border bg-card-elevated p-0.5 text-[11.5px]">
+            <button
+              type="button"
+              onClick={() => changeViewMode('groups')}
+              className={cn(
+                'rounded-full px-3 py-1 font-medium transition-colors cursor-pointer',
+                viewMode === 'groups'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              Groups
+            </button>
+            <button
+              type="button"
+              onClick={() => changeViewMode('table')}
+              className={cn(
+                'rounded-full px-3 py-1 font-medium transition-colors cursor-pointer',
+                viewMode === 'table'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              Table
+            </button>
+          </div>
+
           <div className="inline-flex items-center rounded-md border bg-card transition-colors duration-200 hover:border-border-strong">
             <Button
               variant="ghost"
@@ -758,18 +1137,6 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
               <ChevronRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover/chev:translate-x-0.5" />
             </Button>
           </div>
-          <Select value={currency} onValueChange={onChangeCurrency}>
-            <SelectTrigger className="w-24">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {COMMON_CURRENCIES.map((c) => (
-                <SelectItem key={c} value={c}>
-                  {c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
         </div>
       </div>
 
@@ -781,6 +1148,394 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
         <option value="savings:investments" />
         <option value="funds:sinking" />
       </datalist>
+
+      {viewMode === 'groups' ? (
+        <div className="space-y-4">
+          {/* Unified Categories Canvas — all groups side by side */}
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {groupConfig.expenseGroups.map((g, gIdx) => {
+              const gRows = expenseRowsByGroup.get(g.id) ?? [];
+              const gColor = getGroupColor(g.id, gIdx);
+              const isDropTarget = dragOverGroupId === g.id;
+              return (
+                <Card
+                  key={g.id}
+                  float={false}
+                  onDragOver={(e) => {
+                    if (!draggingCat) return;
+                    e.preventDefault();
+                    if (dragOverGroupId !== g.id) setDragOverGroupId(g.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragOverGroupId((prev) => (prev === g.id ? null : prev));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    void handleDropCategoryOnGroup(g.id);
+                  }}
+                  className={cn(
+                    'dnd-drop-zone group/card space-y-3 p-4',
+                    isDropTarget && 'dnd-drop-active',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    {renderGroupTitle(g.id, g.label, gColor)}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingInSection(g.id);
+                          setInlineCatName('');
+                          setInlineCatAmount('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Category</span>
+                      </button>
+                      {groupConfig.expenseGroups.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteGroup(g.id)}
+                          title="Remove group (categories move to first group)"
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-card-elevated hover:text-destructive group-hover/card:opacity-100 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex min-h-[42px] flex-wrap items-center gap-2">
+                    {gRows.length === 0 ? (
+                      <span className="text-xs text-muted-foreground/70">
+                        {isDropTarget ? 'Drop category here' : 'Drag a category here or click + Category'}
+                      </span>
+                    ) : (
+                      gRows.map((row) =>
+                        renamingCategory === row.category ? (
+                          <Input
+                            key={row.category}
+                            className="h-7 w-36 rounded-full px-3 text-xs font-medium"
+                            value={renamingCategoryValue}
+                            autoFocus
+                            onChange={(e) => setRenamingCategoryValue(e.target.value)}
+                            onBlur={() => void commitRenameCategory(row.category)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void commitRenameCategory(row.category);
+                              else if (e.key === 'Escape') setRenamingCategory(null);
+                            }}
+                          />
+                        ) : (
+                          <div
+                            key={row.category}
+                            draggable
+                            onDragStart={(e) => {
+                              setDraggingCat(row.category);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', row.category);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingCat(null);
+                              setDragOverGroupId(null);
+                            }}
+                            onDoubleClick={() => {
+                              setRenamingCategory(row.category);
+                              setRenamingCategoryValue(displayCategoryLabel(row.category));
+                            }}
+                            title="Drag to move · double-click to rename"
+                            style={{ borderColor: `${gColor}40` }}
+                            className={cn(
+                              'group/chip dnd-chip inline-flex cursor-grab items-center gap-1.5 rounded-full border bg-card-elevated px-3 py-1.5 text-xs font-medium text-foreground active:cursor-grabbing select-none',
+                              draggingCat === row.category && 'opacity-45',
+                              recentlyDroppedCat === row.category && 'dnd-chip-land border-accent',
+                            )}
+                          >
+                            <GripVertical className="h-3 w-3 text-muted-foreground/60" />
+                            <span>{displayCategoryLabel(row.category)}</span>
+                            <button
+                              type="button"
+                              aria-label="Rename category"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenamingCategory(row.category);
+                                setRenamingCategoryValue(displayCategoryLabel(row.category));
+                              }}
+                              className="opacity-0 transition-opacity group-hover/chip:opacity-60 hover:!opacity-100 cursor-pointer"
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Remove category"
+                              title="Remove category"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteCategory(row.category);
+                              }}
+                              className="opacity-0 transition-opacity group-hover/chip:opacity-60 hover:!opacity-100 hover:text-destructive cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ),
+                      )
+                    )}
+                  </div>
+
+                  {addingInSection === g.id && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <Input
+                        className="h-8 flex-1 text-xs"
+                        placeholder="Category name (e.g. Rent, Coffee, Bills)"
+                        value={inlineCatName}
+                        autoFocus
+                        onChange={(e) => setInlineCatName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void commitInlineCategory(g.id);
+                          else if (e.key === 'Escape') setAddingInSection(null);
+                        }}
+                      />
+                      <Button size="sm" onClick={() => void commitInlineCategory(g.id)}>
+                        Add
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setAddingInSection(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+
+            {/* Income & Savings live in the same unified canvas (prefixes stay quiet under the hood) */}
+            {(() => {
+              const incColor = getGroupColor('income');
+              const savColor = getGroupColor('savings');
+              return (
+                <>
+                  <Card float={false} className="group/card space-y-3 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      {renderGroupTitle('income', groupConfig.incomeLabel, incColor)}
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingInSection('income');
+                            setInlineCatName('');
+                            setInlineCatAmount('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Category</span>
+                        </button>
+                        {incomeRows.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearSection('income')}
+                            title={`Clear all categories in ${groupConfig.incomeLabel}`}
+                            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-card-elevated hover:text-destructive group-hover/card:opacity-100 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {incomeRows.length === 0 ? (
+                        <span className="text-xs text-muted-foreground/70">
+                          No income categories yet — click + Category to add Salary, Freelance, etc.
+                        </span>
+                      ) : (
+                        incomeRows.map((row) =>
+                          renamingCategory === row.category ? (
+                            <Input
+                              key={row.category}
+                              className="h-7 w-36 rounded-full px-3 text-xs font-medium"
+                              value={renamingCategoryValue}
+                              autoFocus
+                              onChange={(e) => setRenamingCategoryValue(e.target.value)}
+                              onBlur={() => void commitRenameCategory(row.category)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void commitRenameCategory(row.category);
+                                else if (e.key === 'Escape') setRenamingCategory(null);
+                              }}
+                            />
+                          ) : (
+                            <span
+                              key={row.category}
+                              onDoubleClick={() => {
+                                setRenamingCategory(row.category);
+                                setRenamingCategoryValue(displayCategoryLabel(row.category));
+                              }}
+                              title="Double-click to rename"
+                              style={{
+                                color: incColor,
+                                borderColor: `${incColor}45`,
+                                backgroundColor: `${incColor}14`,
+                              }}
+                              className="group/chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium"
+                            >
+                              <span>{displayCategoryLabel(row.category)}</span>
+                              <Pencil
+                                className="h-2.5 w-2.5 opacity-0 transition-opacity group-hover/chip:opacity-70"
+                                onClick={() => {
+                                  setRenamingCategory(row.category);
+                                  setRenamingCategoryValue(displayCategoryLabel(row.category));
+                                }}
+                              />
+                              <X
+                                className="h-2.5 w-2.5 opacity-0 transition-opacity hover:text-destructive group-hover/chip:opacity-70"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleDeleteCategory(row.category);
+                                }}
+                              />
+                            </span>
+                          ),
+                        )
+                      )}
+                    </div>
+                    {addingInSection === 'income' && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <Input
+                          className="h-8 flex-1 text-xs"
+                          placeholder="Income category (e.g. Salary, Bonus)"
+                          value={inlineCatName}
+                          autoFocus
+                          onChange={(e) => setInlineCatName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void commitInlineCategory('income');
+                            else if (e.key === 'Escape') setAddingInSection(null);
+                          }}
+                        />
+                        <Button size="sm" onClick={() => void commitInlineCategory('income')}>
+                          Add
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setAddingInSection(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
+                  </Card>
+
+                  <Card float={false} className="group/card space-y-3 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      {renderGroupTitle('savings', groupConfig.savingsLabel, savColor)}
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingInSection('savings');
+                            setInlineCatName('');
+                            setInlineCatAmount('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-card-elevated hover:text-foreground cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Category</span>
+                        </button>
+                        {savingsRows.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearSection('savings')}
+                            title={`Clear all categories in ${groupConfig.savingsLabel}`}
+                            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-card-elevated hover:text-destructive group-hover/card:opacity-100 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {savingsRows.length === 0 ? (
+                        <span className="text-xs text-muted-foreground/70">
+                          No savings categories yet — click + Category to add Emergency Fund, etc.
+                        </span>
+                      ) : (
+                        savingsRows.map((row) =>
+                          renamingCategory === row.category ? (
+                            <Input
+                              key={row.category}
+                              className="h-7 w-36 rounded-full px-3 text-xs font-medium"
+                              value={renamingCategoryValue}
+                              autoFocus
+                              onChange={(e) => setRenamingCategoryValue(e.target.value)}
+                              onBlur={() => void commitRenameCategory(row.category)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void commitRenameCategory(row.category);
+                                else if (e.key === 'Escape') setRenamingCategory(null);
+                              }}
+                            />
+                          ) : (
+                            <span
+                              key={row.category}
+                              onDoubleClick={() => {
+                                setRenamingCategory(row.category);
+                                setRenamingCategoryValue(displayCategoryLabel(row.category));
+                              }}
+                              title="Double-click to rename"
+                              style={{
+                                color: savColor,
+                                borderColor: `${savColor}45`,
+                                backgroundColor: `${savColor}14`,
+                              }}
+                              className="group/chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium"
+                            >
+                              <span>{displayCategoryLabel(row.category)}</span>
+                              <Pencil
+                                className="h-2.5 w-2.5 opacity-0 transition-opacity group-hover/chip:opacity-70"
+                                onClick={() => {
+                                  setRenamingCategory(row.category);
+                                  setRenamingCategoryValue(displayCategoryLabel(row.category));
+                                }}
+                              />
+                              <X
+                                className="h-2.5 w-2.5 opacity-0 transition-opacity hover:text-destructive group-hover/chip:opacity-70"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleDeleteCategory(row.category);
+                                }}
+                              />
+                            </span>
+                          ),
+                        )
+                      )}
+                    </div>
+                    {addingInSection === 'savings' && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <Input
+                          className="h-8 flex-1 text-xs"
+                          placeholder="Savings category (e.g. Emergency Fund)"
+                          value={inlineCatName}
+                          autoFocus
+                          onChange={(e) => setInlineCatName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void commitInlineCategory('savings');
+                            else if (e.key === 'Escape') setAddingInSection(null);
+                          }}
+                        />
+                        <Button size="sm" onClick={() => void commitInlineCategory('savings')}>
+                          Add
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setAddingInSection(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
+                  </Card>
+                </>
+              );
+            })()}
+          </div>
+
+          {renderLollipopAddGroup()}
+        </div>
+      ) : (
+      <>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card
@@ -851,7 +1606,22 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
                 Default / Mo
               </TableHead>
               {!showMonths ? (
-                <TableHead>Exceptions (Jan–Dec)</TableHead>
+                <TableHead>
+                  <div className="inline-flex items-center gap-2">
+                    <span>Exceptions (Jan–Dec)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMonths(true);
+                        setEditing(null);
+                      }}
+                      title="Expand Jan–Dec"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors hover:border-accent hover:text-accent cursor-pointer font-mono text-xs leading-none"
+                    >
+                      +
+                    </button>
+                  </div>
+                </TableHead>
               ) : (
                 MONTH_LABELS.map((lbl, idx) => (
                   <TableHead
@@ -861,6 +1631,19 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
                       QUARTER_END_MONTHS.has(MONTHS[idx]) && 'border-r',
                     )}
                   >
+                    {idx === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMonths(false);
+                          setEditing(null);
+                        }}
+                        title="Collapse Jan–Dec"
+                        className="mr-1 inline-flex h-4 w-4 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors hover:border-accent hover:text-accent cursor-pointer font-mono text-[10px] leading-none"
+                      >
+                        −
+                      </button>
+                    )}
                     {lbl}
                   </TableHead>
                 ))
@@ -918,38 +1701,9 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
               );
             })}
 
-            <TableRow className="bg-muted/20 hover:bg-muted/40">
-              <TableCell colSpan={colCount} className="py-1.5">
-                {addingGroup ? (
-                  <div className="flex items-center gap-2">
-                    <Input
-                      className="h-7 w-56"
-                      placeholder="New group name (e.g. Giving)"
-                      value={newGroupLabel}
-                      autoFocus
-                      onChange={(e) => setNewGroupLabel(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitAddGroup();
-                        else if (e.key === 'Escape') setAddingGroup(false);
-                      }}
-                    />
-                    <Button size="sm" onClick={commitAddGroup}>
-                      Add Group
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setAddingGroup(false)}>
-                      Cancel
-                    </Button>
-                  </div>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-1.5 text-muted-foreground"
-                    onClick={() => setAddingGroup(true)}
-                  >
-                    <Plus className="h-3 w-3" /> Add expense group
-                  </Button>
-                )}
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={colCount} className="px-3 py-1">
+                {renderLollipopAddGroup()}
               </TableCell>
             </TableRow>
 
@@ -1059,6 +1813,53 @@ export const BudgetingView: React.FC<BudgetingViewProps> = ({
           )}
         </Table>
       </Card>
+      </>
+      )}
+
+      <CategoryImportWizard
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        existingConfig={groupConfig}
+        existingCategories={(plan?.rows ?? []).map((r) => r.category)}
+        onImported={(msg) => {
+          onNotify(msg);
+          onDataChanged();
+        }}
+      />
+
+      <Dialog open={clearAllOpen} onOpenChange={setClearAllOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete all categories?</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            This archives all{' '}
+            <span className="font-mono font-semibold text-foreground">
+              {(plan?.rows ?? []).length}
+            </span>{' '}
+            active categories so you can start completely blank or import from a CSV. Your past
+            transactions in the ledger remain untouched.
+          </p>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setClearAllOpen(false)}
+              disabled={clearingAll}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleClearAllCategories()}
+              disabled={clearingAll}
+            >
+              {clearingAll ? 'Deleting…' : 'Delete all'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
