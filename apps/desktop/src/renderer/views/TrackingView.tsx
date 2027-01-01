@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
+import type { AccountDefinition } from '@mydas/core';
 import type { LedgerEntryRow } from '@mydas/sdk';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -54,7 +62,8 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   onDataChanged,
 }) => {
   const [search, setSearch] = useState('');
-  const [accountFilter, setAccountFilter] = useState('');
+  const [accountFilter, setAccountFilter] = useState('all');
+  const [accountOptions, setAccountOptions] = useState<AccountDefinition[]>([]);
   const [includeVoided, setIncludeVoided] = useState(false);
   const [page, setPage] = useState(0);
   const [voidingEntry, setVoidingEntry] = useState<LedgerEntryRow | null>(null);
@@ -77,10 +86,17 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   const [operatingBalance, setOperatingBalance] = useState<string>(
     () => initialLatestCache?.rows[0]?.runningBalance ?? '0.00',
   );
-  const [balanceCurrency, setBalanceCurrency] = useState<string>(
-    () => initialLatestCache?.rows[0]?.primaryCurrency ?? 'MYR',
-  );
   const [loading, setLoading] = useState<boolean>(() => !initialPageCache);
+
+  useEffect(() => {
+    let active = true;
+    void mydas.queryView<AccountDefinition>('v_accounts', {}).then((res) => {
+      if (active) setAccountOptions(res.rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [refreshToken]);
 
   useEffect(() => {
     let active = true;
@@ -89,7 +105,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       const [pageRes, latestRes] = await Promise.all([
         mydas.queryView<LedgerEntryRow>('v_ledger_entries', {
           search: search || undefined,
-          account: accountFilter || undefined,
+          account: accountFilter !== 'all' ? accountFilter : undefined,
           includeVoided,
           limit: PAGE_SIZE,
           offset: page * PAGE_SIZE,
@@ -107,7 +123,6 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       if (latest) {
         setLastRecordDate(latest.date || latest.effectiveDate);
         setOperatingBalance(latest.runningBalance);
-        setBalanceCurrency(latest.primaryCurrency);
       } else {
         setLastRecordDate('—');
         setOperatingBalance('0.00');
@@ -129,7 +144,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     });
     if (res.ok) {
       setVoidingEntry(null);
-      onNotify(`Appended void for ${entry.eventId.slice(0, 10)}…`);
+      onNotify(`Voided entry ${entry.eventId.slice(0, 10)}…`);
       onDataChanged();
     } else {
       onNotify(`Error: ${res.error}`);
@@ -152,8 +167,8 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       >
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Ledger</h1>
-          <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
-            Actual transactions log · Append-only ledger
+          <p className="mt-1 text-xs text-muted-foreground">
+            Every transaction in one place · search, filter by account, or void entries
           </p>
         </div>
         <Button className="group" onClick={onOpenQuickEntry}>
@@ -194,7 +209,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
             {operatingBalance}
           </div>
           <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-            {balanceCurrency} · income − expenses − savings
+            income − expenses − savings
           </div>
         </Card>
       </div>
@@ -203,24 +218,52 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         className="motion-stagger flex flex-wrap items-center gap-2.5"
         style={{ '--stagger-index': 4 } as React.CSSProperties}
       >
-        <Input
-          className="w-72"
-          placeholder="Search details, category, account, tag, date…"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(0);
-          }}
-        />
-        <Input
-          className="w-64"
-          placeholder="Filter category or account (e.g. Food, Maybank)"
+        <div className="relative flex-1 min-w-[240px] max-w-md">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-8 pr-7"
+            placeholder="Search payee, category, account, tag, date…"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setSearch('');
+                setPage(0);
+              }}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <Select
           value={accountFilter}
-          onChange={(e) => {
-            setAccountFilter(e.target.value);
+          onValueChange={(v) => {
+            setAccountFilter(v);
             setPage(0);
           }}
-        />
+        >
+          <SelectTrigger className="h-8 w-52 text-xs">
+            <SelectValue placeholder="All accounts" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All accounts</SelectItem>
+            {accountOptions.map((acc) => (
+              <SelectItem key={acc.account} value={acc.account}>
+                {acc.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
         <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
           <input
             type="checkbox"
