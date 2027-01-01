@@ -60,6 +60,14 @@ function loadTheme(): 'light' | 'dark' {
   }
 }
 
+function loadIncludeRollover(): boolean {
+  try {
+    return window.localStorage.getItem('mydas.sankeyIncludeRollover') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function currentPeriod(): string {
   return new Date().toISOString().slice(0, 7);
 }
@@ -85,6 +93,7 @@ export const App: React.FC = () => {
   const [period, setPeriod] = useState(currentPeriod());
   const [currency, setCurrency] = useState(loadDefaultCurrency);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadTheme);
+  const [includeRollover, setIncludeRollover] = useState<boolean>(loadIncludeRollover);
   const [quickEntryOpen, setQuickEntryOpen] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [rebuilding, setRebuilding] = useState(false);
@@ -208,6 +217,18 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleToggleRollover = useCallback(() => {
+    setIncludeRollover((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('mydas.sankeyIncludeRollover', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
@@ -270,7 +291,7 @@ export const App: React.FC = () => {
     },
     {
       id: 'budgeting',
-      label: 'Budget',
+      label: 'Categories',
       icon: <PiggyBank className="h-4 w-4" strokeWidth={1.75} />,
       show: enabledModules.budget,
     },
@@ -530,6 +551,7 @@ export const App: React.FC = () => {
                 onChangePeriod={setPeriod}
                 currency={currency}
                 onChangeCurrency={handleChangeCurrency}
+                includeRollover={includeRollover}
                 refreshToken={refreshToken}
                 onOpenQuickEntry={() => setQuickEntryOpen(true)}
                 onNavigate={navigateTab}
@@ -568,6 +590,8 @@ export const App: React.FC = () => {
                 onChangeCurrency={handleChangeCurrency}
                 theme={theme}
                 onToggleTheme={handleToggleTheme}
+                includeRollover={includeRollover}
+                onToggleRollover={handleToggleRollover}
                 enabledModules={enabledModules}
                 onToggleModule={handleToggleModule}
                 refreshToken={refreshToken}

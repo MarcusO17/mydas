@@ -404,6 +404,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               creditLimit={selectedAccount.creditLimit}
               interestRate={selectedAccount.interestRate}
               goalAmount={selectedAccount.goalAmount}
+              hideBalance={!isCard}
             />
           </div>
 
@@ -1005,6 +1006,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                               last4={card.last4}
                               balance={owedStr}
                               creditLimit={card.creditLimit}
+                              cardStyle={card.cardStyle}
                               className={cn(
                                 'h-full',
                                 isActive

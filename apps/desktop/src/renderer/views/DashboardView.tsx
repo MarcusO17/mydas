@@ -8,9 +8,10 @@ import {
   X,
 } from 'lucide-react';
 import { formatPeriodLabel, shiftPeriod } from '@mydas/module-planning';
-import { COMMON_CURRENCIES } from '@mydas/module-tracking';
+import { classifyExpenseGroup } from '@mydas/module-planning';
 import type {
   AccountDefinition,
+  AnnualBudgetPlanResult,
   BudgetVsActualRow,
   CategoryBreakdownRow,
   DashboardKpis,
@@ -28,7 +29,13 @@ import {
 } from '@/components/ui/select';
 import { cn, formatCategoryLabel } from '@/lib/utils';
 import { mydas, peekCachedView } from '../api';
-import { CashflowChart, SpendingDonutChart } from '../components/Charts';
+import {
+  CashflowChart,
+  DONUT_COLORS,
+  SpendingDonutChart,
+  type CategorySeriesData,
+} from '../components/Charts';
+import { MoneySankeyChart } from '../components/MoneySankeyChart';
 import {
   DashboardCalendarView,
   SwipeViewToggle,
@@ -41,6 +48,7 @@ interface DashboardViewProps {
   onChangePeriod: (p: string) => void;
   currency: string;
   onChangeCurrency: (c: string) => void;
+  includeRollover?: boolean;
   refreshToken: number;
   onOpenQuickEntry: () => void;
   onNavigate: (tab: 'dashboard' | 'tracking' | 'budgeting' | 'wallet' | 'settings') => void;
@@ -166,7 +174,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   period,
   onChangePeriod,
   currency,
-  onChangeCurrency,
+  onChangeCurrency: _onChangeCurrency,
+  includeRollover = false,
   refreshToken,
   onOpenQuickEntry,
   onNavigate,
@@ -264,6 +273,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     () =>
       peekCachedView<LedgerEntryRow>('v_ledger_entries', { limit: 5, offset: 0 })?.rows ?? [],
   );
+  const [cashflowEntries, setCashflowEntries] = useState<LedgerEntryRow[]>(
+    () =>
+      peekCachedView<LedgerEntryRow>('v_ledger_entries', {
+        ...resolved.cashflowParams,
+        limit: 2000,
+        offset: 0,
+      })?.rows ?? [],
+  );
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
+  const [chartMode, setChartMode] = useState<'sankey' | 'trend'>('sankey');
+  const [donutMode, setDonutMode] = useState<'categories' | 'groups'>('categories');
+  const [budgetPlan, setBudgetPlan] = useState<AnnualBudgetPlanResult | null>(null);
   const [accounts, setAccounts] = useState<AccountDefinition[]>(
     () => peekCachedView<AccountDefinition>('v_accounts')?.rows.slice(0, 4) ?? [],
   );
@@ -292,7 +314,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (active) setShowColdLoader(true);
     }, 160);
     const load = async () => {
-      const [kpiRes, cfRes, catRes, bRes, recentRes, accRes, periodsRes, stmtsRes] =
+      const [kpiRes, cfRes, catRes, bRes, recentRes, cfEntriesRes, accRes, periodsRes, stmtsRes, planRes] =
         await Promise.all([
           mydas.queryView<DashboardKpis>('v_dashboard_kpis', {
             ...resolved.queryParams,
@@ -311,9 +333,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             currency,
           }),
           mydas.queryView<LedgerEntryRow>('v_ledger_entries', { limit: 5, offset: 0 }),
+          mydas.queryView<LedgerEntryRow>('v_ledger_entries', {
+            ...resolved.cashflowParams,
+            limit: 2000,
+            offset: 0,
+          }),
           mydas.queryView<AccountDefinition>('v_accounts'),
           mydas.queryView<string>('v_periods'),
           mydas.queryView<StatementRecord>('v_statements', { period: currentMonth }),
+          mydas.queryView<AnnualBudgetPlanResult>('v_annual_budget_plan', {
+            year: currentMonth.slice(0, 4),
+            currency,
+          }),
         ]);
       if (!active) return;
       window.clearTimeout(loaderTimer);
@@ -322,10 +353,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setCategories(catRes.rows);
       setBudgets(bRes.rows.filter((r) => r.section === 'expenses').slice(0, 5));
       setRecentEntries(recentRes.rows);
+      setCashflowEntries(cfEntriesRes.rows);
       setAccounts(accRes.rows.slice(0, 4));
       setAllAccounts(accRes.rows);
       setAvailablePeriods(periodsRes.rows);
       setAttachedAccounts(new Set(stmtsRes.rows.map((r) => r.account.toLowerCase())));
+      setBudgetPlan(planRes.rows[0] ?? null);
       setShowColdLoader(false);
     };
     void load();
@@ -343,6 +376,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       onChangePeriod(new Date().toISOString().slice(0, 7));
     }
   };
+
+  const activeCategoryKey = hoveredCategory ?? selectedCategory;
+  const activeCategorySeries = useMemo<CategorySeriesData | null>(() => {
+    if (!activeCategoryKey) return null;
+    const catIdx = categories.findIndex((c) => c.category === activeCategoryKey);
+    const color = DONUT_COLORS[(catIdx >= 0 ? catIdx : 0) % DONUT_COLORS.length];
+    const targetLower = activeCategoryKey.trim().toLowerCase();
+
+    const periods = cashflow.map((r) => r.period);
+    const totalsByPeriod = new Map<string, number>(periods.map((p) => [p, 0]));
+    for (const entry of cashflowEntries) {
+      if (entry.isVoided) continue;
+      if (entry.primaryCurrency && entry.primaryCurrency !== currency) continue;
+      if (entry.primaryAccount.toLowerCase() !== targetLower) continue;
+      const amt = Math.abs(Number(entry.primaryAmount) || 0);
+      totalsByPeriod.set(entry.period, (totalsByPeriod.get(entry.period) ?? 0) + amt);
+    }
+
+    const sortedPeriods = Array.from(totalsByPeriod.keys()).sort();
+    return {
+      category: activeCategoryKey,
+      label: formatCategoryLabel(activeCategoryKey),
+      color,
+      points: sortedPeriods.map((p) => ({ period: p, amount: totalsByPeriod.get(p) ?? 0 })),
+    };
+  }, [activeCategoryKey, categories, cashflow, cashflowEntries, currency]);
 
   const kpiCards = [
     {
@@ -457,19 +516,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </SelectContent>
           </Select>
 
-          <Select value={currency} onValueChange={onChangeCurrency}>
-            <SelectTrigger className="h-8 w-24 rounded-full bg-card">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {COMMON_CURRENCIES.map((c) => (
-                <SelectItem key={c} value={c}>
-                  {c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
           <SwipeViewToggle mode={viewMode} onChange={switchViewMode} />
         </div>
       </div>
@@ -526,35 +572,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* Row 1: 4 Equal KPI Bento Cards */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 2xl:gap-4">
             {kpiCards.map((card, idx) => (
-              <Card
+              <div
                 key={card.label}
-                className="motion-stagger p-4 xl:p-5"
+                className="motion-stagger relative"
                 style={{ '--stagger-index': idx + 1 } as React.CSSProperties}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-muted-foreground">
-                    {card.label}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(card.target)}
-                    aria-label={`Open ${card.label}`}
-                    className="group/arrow flex h-7 w-7 items-center justify-center rounded-full border border-transparent bg-card-elevated text-muted-foreground transition-all duration-200 ease-[var(--ease-editorial)] hover:scale-110 hover:bg-accent hover:text-accent-foreground group-hover/card:border-border-strong active:scale-95 cursor-pointer"
+                <Card className="card-bite-mask h-full p-4 pr-12 xl:p-5 xl:pr-14">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium text-muted-foreground">
+                      {card.label}
+                    </span>
+                  </div>
+                  <div
+                    key={`${timeframe}-${currency}-${card.value}`}
+                    className={cn('motion-value kpi-value mt-3 text-[28px] leading-8', card.tone)}
                   >
-                    <ArrowUpRight
-                      className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/card:translate-x-[1px] group-hover/card:-translate-y-[1px] group-hover/arrow:translate-x-[1.5px] group-hover/arrow:-translate-y-[1.5px]"
-                      strokeWidth={1.75}
-                    />
-                  </button>
-                </div>
-                <div
-                  key={`${timeframe}-${currency}-${card.value}`}
-                  className={cn('motion-value kpi-value mt-3 text-[28px] leading-8', card.tone)}
+                    {card.value}
+                  </div>
+                  <div className="mt-2 text-xs text-muted-foreground">{card.meta}</div>
+                </Card>
+                <button
+                  type="button"
+                  onClick={() => onNavigate(card.target)}
+                  aria-label={`Open ${card.label}`}
+                  className="gold-arrow-btn group/arrow flex items-center justify-center cursor-pointer"
                 >
-                  {card.value}
-                </div>
-                <div className="mt-2 text-xs text-muted-foreground">{card.meta}</div>
-              </Card>
+                  <ArrowUpRight
+                    className="h-4 w-4 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/arrow:translate-x-[1px] group-hover/arrow:-translate-y-[1px]"
+                    strokeWidth={2.25}
+                  />
+                </button>
+              </div>
             ))}
           </div>
 
@@ -591,48 +639,176 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="motion-stagger p-4 xl:p-5 lg:col-span-7 2xl:col-span-8"
               style={{ '--stagger-index': 5 } as React.CSSProperties}
             >
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-[15px] font-medium tracking-tight">Cash Flow</h2>
+                  <h2 className="text-[15px] font-medium tracking-tight">
+                    {chartMode === 'sankey'
+                      ? 'Money Flow'
+                      : activeCategorySeries
+                        ? activeCategorySeries.label
+                        : 'Cash Flow'}
+                  </h2>
                   <p className="text-xs text-muted-foreground">
-                    Inflows vs. outflows · dashed line shows average income
+                    {chartMode === 'sankey'
+                      ? `Where money comes in & goes out · ${resolved.shortLabel}`
+                      : activeCategorySeries
+                        ? `Monthly spending trend · ${currency}`
+                        : 'Income vs. expenses · hover or click a category to inspect'}
                   </p>
                 </div>
-                <span className="rounded-full bg-card-elevated px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground">
-                  {currency}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {chartMode === 'trend' && selectedCategory && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory(null)}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-card-elevated px-2.5 py-1 text-[10.5px] font-medium text-foreground transition-colors hover:border-border-strong cursor-pointer"
+                    >
+                      <span>Show all</span>
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                  <div className="inline-flex rounded-full border border-border bg-card-elevated p-0.5 text-[10.5px]">
+                    {(
+                      [
+                        { id: 'sankey', label: 'Flow' },
+                        { id: 'trend', label: 'Trend' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setChartMode(tab.id)}
+                        className={cn(
+                          'rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer',
+                          chartMode === tab.id
+                            ? 'bg-card text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <CashflowChart rows={cashflow} currency={currency} />
+              {chartMode === 'sankey' ? (
+                <MoneySankeyChart
+                  entries={cashflowEntries}
+                  currency={currency}
+                  periodFilter={resolved.queryParams.period}
+                  groupMode={donutMode}
+                  budgetPlan={budgetPlan}
+                  includeRollover={includeRollover}
+                />
+              ) : (
+                <CashflowChart
+                  rows={cashflow}
+                  currency={currency}
+                  categorySeries={activeCategorySeries}
+                />
+              )}
             </Card>
 
-            <Card
-              className="motion-stagger p-4 xl:p-5 lg:col-span-5 2xl:col-span-4"
+            <div
+              className="motion-stagger relative lg:col-span-5 2xl:col-span-4"
               style={{ '--stagger-index': 6 } as React.CSSProperties}
             >
-              <div className="mb-3 flex items-center justify-between">
-                <div>
-                  <h2 className="text-[15px] font-medium tracking-tight">Total Spending</h2>
-                  <p className="text-xs text-muted-foreground">
-                    Top categories · {resolved.shortLabel}
-                  </p>
+              <Card className="card-bite-mask h-full p-4 xl:p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 pr-10">
+                  <div>
+                    <h2 className="text-[15px] font-medium tracking-tight">Total Spending</h2>
+                    <p className="text-xs text-muted-foreground">
+                      {donutMode === 'groups' ? 'By group' : 'Top categories'} · {resolved.shortLabel}
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-full border border-border bg-card-elevated p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setDonutMode('categories')}
+                      className={cn(
+                        'rounded-full px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                        donutMode === 'categories'
+                          ? 'bg-card text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      Items
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDonutMode('groups')}
+                      className={cn(
+                        'rounded-full px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                        donutMode === 'groups'
+                          ? 'bg-card text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      Groups
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('budgeting')}
-                  className="group/arrow flex h-7 w-7 items-center justify-center rounded-full border border-transparent bg-card-elevated text-muted-foreground transition-all duration-200 ease-[var(--ease-editorial)] hover:scale-110 hover:bg-accent hover:text-accent-foreground group-hover/card:border-border-strong active:scale-95 cursor-pointer"
-                >
-                  <ArrowUpRight
-                    className="h-3.5 w-3.5 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/card:translate-x-[1px] group-hover/card:-translate-y-[1px] group-hover/arrow:translate-x-[1.5px] group-hover/arrow:-translate-y-[1.5px]"
-                    strokeWidth={1.75}
-                  />
-                </button>
-              </div>
-              <SpendingDonutChart
-                rows={categories}
-                totalSpent={kpi?.totalSpent ?? '0.00'}
-                currency={currency}
-              />
-            </Card>
+                <SpendingDonutChart
+                  rows={
+                    donutMode === 'groups'
+                      ? (() => {
+                          const catGroupMap = new Map<string, string>();
+                          const groupLabelMap = new Map<string, string>();
+                          const groups = budgetPlan?.groupConfig.expenseGroups ?? [
+                            { id: 'fixed', label: 'Fixed Commitments' },
+                            { id: 'variable', label: 'Variable Lifestyle' },
+                          ];
+                          const validIds = new Set(groups.map((g) => g.id));
+                          for (const g of groups) groupLabelMap.set(g.id, g.label);
+                          for (const r of budgetPlan?.rows ?? []) {
+                            if (r.groupId && validIds.has(r.groupId)) {
+                              catGroupMap.set(r.category.toLowerCase(), r.groupId);
+                            }
+                          }
+                          const totals = new Map<string, number>();
+                          let grand = 0;
+                          for (const c of categories) {
+                            const lower = c.category.toLowerCase();
+                            let gid = catGroupMap.get(lower);
+                            if (!gid) {
+                              const fallback = classifyExpenseGroup(lower);
+                              gid = validIds.has(fallback) ? fallback : groups[0].id;
+                            }
+                            const amt = Math.abs(Number(c.amount) || 0);
+                            totals.set(gid, (totals.get(gid) ?? 0) + amt);
+                            grand += amt;
+                          }
+                          return Array.from(totals.entries())
+                            .sort((a, b) => b[1] - a[1])
+                            .map(([gid, amt]) => ({
+                              period: resolved.queryParams.period ?? currentMonth,
+                              category: `expenses:${groupLabelMap.get(gid) ?? gid}`,
+                              currency,
+                              amount: amt.toFixed(2),
+                              sharePercent: grand > 0 ? ((amt / grand) * 100).toFixed(1) : '0.0',
+                            }));
+                        })()
+                      : categories
+                  }
+                  totalSpent={kpi?.totalSpent ?? '0.00'}
+                  currency={currency}
+                  selectedCategory={donutMode === 'categories' ? selectedCategory : null}
+                  onSelectCategory={donutMode === 'categories' ? setSelectedCategory : undefined}
+                  onHoverCategory={donutMode === 'categories' ? setHoveredCategory : undefined}
+                />
+              </Card>
+              <button
+                type="button"
+                onClick={() => onNavigate('budgeting')}
+                aria-label="Open Total Spending"
+                className="gold-arrow-btn group/arrow flex items-center justify-center cursor-pointer"
+              >
+                <ArrowUpRight
+                  className="h-4 w-4 transition-transform duration-200 ease-[var(--ease-editorial)] group-hover/arrow:translate-x-[1px] group-hover/arrow:-translate-y-[1px]"
+                  strokeWidth={2.25}
+                />
+              </button>
+            </div>
           </div>
 
           {/* Row 3: 3-Column Utility Strip */}
@@ -656,9 +832,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               </div>
               {budgets.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">
-                  No budgets planned for {resolved.shortLabel}.
-                </div>
+                categories.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-muted-foreground">
+                    No category spending for {resolved.shortLabel}.
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {categories.slice(0, 5).map((cat, idx) => {
+                      const topAmt = Math.max(1, Number(categories[0]?.amount) || 1);
+                      const amt = Math.max(0, Number(cat.amount) || 0);
+                      const pct = Math.min(100, (amt / topAmt) * 100);
+                      const isSelected = selectedCategory === cat.category;
+                      return (
+                        <button
+                          key={cat.category}
+                          type="button"
+                          onMouseEnter={() => setHoveredCategory(cat.category)}
+                          onMouseLeave={() => setHoveredCategory(null)}
+                          onClick={() =>
+                            setSelectedCategory(isSelected ? null : cat.category)
+                          }
+                          className={cn(
+                            'block w-full rounded-md px-1.5 py-0.5 -mx-1.5 text-left transition-colors hover:bg-card-elevated cursor-pointer',
+                            isSelected && 'bg-card-elevated ring-1 ring-border-strong',
+                          )}
+                        >
+                          <div className="mb-1.5 flex items-center justify-between text-xs">
+                            <span className="truncate font-medium">
+                              {formatCategoryLabel(cat.category)}
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                              {cat.amount} · {cat.sharePercent}%
+                            </span>
+                          </div>
+                          <div className="h-2.5 w-full overflow-hidden rounded-full bg-card-elevated">
+                            <div
+                              className="progress-fill h-full rounded-full"
+                              style={{
+                                width: `${Math.max(pct, amt > 0 ? 4 : 0)}%`,
+                                backgroundColor: DONUT_COLORS[idx % DONUT_COLORS.length],
+                                animationDelay: `${idx * 45}ms`,
+                              }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )
               ) : (
                 <div className="space-y-3.5">
                   {budgets.map((b, idx) => {
