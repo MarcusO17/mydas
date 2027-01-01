@@ -48,6 +48,8 @@ export interface AccountDefinition {
   interestRate?: string;
   /** Savings goal amount (exact decimal string). */
   goalAmount?: string;
+  /** Optional preferred visual style for credit cards (e.g. 'swirl-sage-light', 'frosted-paper-light', 'antique-gold-foil', 'cobalt-frost', 'bank-signature-swirl', 'bank-signature-gold'). */
+  cardStyle?: string;
   /** Free-form notes. */
   notes?: string;
   /** Live computed ledger balance (read-only projection from postings). */

@@ -50,7 +50,7 @@ const DEFAULT_ACCOUNTS: AccountDefinition[] = [
 
 const DEFAULT_BUDGET_GROUP_CONFIG: BudgetGroupConfig = {
   incomeLabel: 'Income',
-  savingsLabel: 'Savings & Wealth',
+  savingsLabel: 'Savings',
   expenseGroups: [
     { id: 'fixed', label: 'Fixed Commitments' },
     { id: 'variable', label: 'Variable Lifestyle' },
@@ -243,6 +243,7 @@ export class MydasSdk {
           apr: command.apr,
           interestRate: command.interestRate,
           goalAmount: command.goalAmount,
+          cardStyle: command.cardStyle,
           notes: command.notes,
         };
         for (const [k, v] of Object.entries(optionalFields)) {
@@ -357,11 +358,20 @@ export class MydasSdk {
       case 'save_budget_groups': {
         const config: BudgetGroupConfig = {
           incomeLabel: command.incomeLabel.trim() || DEFAULT_BUDGET_GROUP_CONFIG.incomeLabel,
+          incomeColor: command.incomeColor?.trim() || undefined,
           savingsLabel: command.savingsLabel.trim() || DEFAULT_BUDGET_GROUP_CONFIG.savingsLabel,
+          savingsColor: command.savingsColor?.trim() || undefined,
           expenseGroups:
             command.expenseGroups.length > 0
-              ? command.expenseGroups.map((g) => ({ id: g.id.trim(), label: g.label.trim() }))
+              ? command.expenseGroups.map((g) => ({
+                  id: g.id.trim(),
+                  label: g.label.trim(),
+                  ...(g.color?.trim() ? { color: g.color.trim() } : {}),
+                }))
               : DEFAULT_BUDGET_GROUP_CONFIG.expenseGroups,
+          ...(command.categoryLabels && Object.keys(command.categoryLabels).length > 0
+            ? { categoryLabels: command.categoryLabels }
+            : {}),
         };
         return this.store.append({
           id: generateUlid(),
@@ -513,6 +523,7 @@ export class MydasSdk {
         apr: meta.apr,
         interestRate: meta.interestRate,
         goalAmount: meta.goalAmount,
+        cardStyle: meta.cardStyle,
         notes: meta.notes,
         currentBalance,
         availableCredit,
@@ -1000,8 +1011,11 @@ export class MydasSdk {
         if (Array.isArray(parsed.expenseGroups) && parsed.expenseGroups.length > 0) {
           groupConfig = {
             incomeLabel: parsed.incomeLabel?.trim() || DEFAULT_BUDGET_GROUP_CONFIG.incomeLabel,
+            incomeColor: parsed.incomeColor?.trim() || undefined,
             savingsLabel: parsed.savingsLabel?.trim() || DEFAULT_BUDGET_GROUP_CONFIG.savingsLabel,
+            savingsColor: parsed.savingsColor?.trim() || undefined,
             expenseGroups: parsed.expenseGroups,
+            categoryLabels: parsed.categoryLabels ?? {},
           };
         }
       } catch {

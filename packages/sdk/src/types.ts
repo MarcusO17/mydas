@@ -12,12 +12,16 @@ export type BudgetSection = 'income' | 'expenses' | 'savings';
 export interface BudgetGroupItem {
   id: string;
   label: string;
+  color?: string;
 }
 
 export interface BudgetGroupConfig {
   incomeLabel: string;
+  incomeColor?: string;
   savingsLabel: string;
+  savingsColor?: string;
   expenseGroups: BudgetGroupItem[];
+  categoryLabels?: Record<string, string>;
 }
 
 export type WriteCommand =
@@ -77,6 +81,7 @@ export type WriteCommand =
       apr?: string;
       interestRate?: string;
       goalAmount?: string;
+      cardStyle?: string;
       notes?: string;
       /** Optional opening balance (positive = cash balance for assets, or amount owed for credit cards). */
       openingBalance?: string;
@@ -100,8 +105,11 @@ export type WriteCommand =
   | {
       kind: 'save_budget_groups';
       incomeLabel: string;
+      incomeColor?: string;
       savingsLabel: string;
+      savingsColor?: string;
       expenseGroups: BudgetGroupItem[];
+      categoryLabels?: Record<string, string>;
     }
   | {
       kind: 'attach_statement';
