@@ -1,0 +1,22 @@
+{
+  "name": "mydas-demo-remotion",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts MydasPromo ../mydas-demo.mp4 --codec=h264 --pixel-format=yuv420p --crf=18",
+    "render:demo": "remotion render src/index.ts MydasPromo ../mydas-demo.mp4 --codec=h264 --pixel-format=yuv420p --crf=18",
+    "render:gif": "ffmpeg -y -i ../mydas-demo.mp4 -vf \"fps=15,scale=1280:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=192[p];[s1][p]paletteuse=dither=bayer\" ../mydas-demo.gif",
+    "render:series": "remotion render src/index.ts Chapter01Ledger ../01-ledger.mp4 --codec=h264 --pixel-format=yuv420p --crf=18 && remotion render src/index.ts Chapter02Autofill ../02-autofill.mp4 --codec=h264 --pixel-format=yuv420p --crf=18 && remotion render src/index.ts Chapter03CashFlow ../03-cashflow.mp4 --codec=h264 --pixel-format=yuv420p --crf=18 && remotion render src/index.ts Chapter04Categories ../04-categories.mp4 --codec=h264 --pixel-format=yuv420p --crf=18 && remotion render src/index.ts Chapter05Wallet ../05-wallet.mp4 --codec=h264 --pixel-format=yuv420p --crf=18 && remotion render src/index.ts Chapter06MentalModels ../06-mental-models.mp4 --codec=h264 --pixel-format=yuv420p --crf=18"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "typescript": "^5.7.3"
+  }
+}
