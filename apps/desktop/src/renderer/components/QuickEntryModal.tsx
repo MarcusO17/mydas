@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, List } from 'lucide-react';
 import { subDecimal, toDecimal, type Posting } from '@mydas/core';
-import { COMMON_ACCOUNTS, COMMON_CURRENCIES } from '@mydas/module-tracking';
+import { COMMON_ACCOUNTS } from '@mydas/module-tracking';
 import type {
   AccountDefinition,
   AnnualBudgetPlanResult,
@@ -675,6 +675,7 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                 </div>
               ) : (
               <div className="space-y-1">
+              
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-medium text-muted-foreground" htmlFor="qe-cat">
                     Category
@@ -855,22 +856,6 @@ export const QuickEntryModal: React.FC<QuickEntryModalProps> = ({
                   }}
                   required
                 />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">Currency</label>
-                <Select value={currency} onValueChange={setCurrency}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {COMMON_CURRENCIES.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
               </div>
             </div>
 

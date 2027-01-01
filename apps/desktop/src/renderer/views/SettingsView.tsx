@@ -1,13 +1,34 @@
 import React, { useEffect, useState } from 'react';
-import { Download, List, Moon, RefreshCw, Sun } from 'lucide-react';
-import { addDecimal, subDecimal } from '@mydas/core';
+import {
+  ArrowLeft,
+  ChevronRight,
+  CreditCard,
+  Database,
+  Download,
+  FileText,
+  List,
+  Moon,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
 import { COMMON_CURRENCIES } from '@mydas/module-tracking';
 import type { AccountDefinition, AccountKind } from '@mydas/sdk';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DatePicker } from '@/components/ui/date-picker';
-import { BrandLogo, CreditCardFan, PaymentCardVisual } from '@/components/PaymentCard';
+import { HexColorInput, HexColorPicker } from 'react-colorful';
+import {
+  BrandLogo,
+  CARD_SURFACE_POOL,
+  decodeCustomCardStyle,
+  encodeCustomCardStyle,
+  PaymentCardVisual,
+} from '@/components/PaymentCard';
+import type { ProceduralTextureId } from '@/lib/procedural-textures';
 import { PAYMENT_BRANDS, resolvePaymentBrand } from '@/lib/payment-brands';
 import {
   Dialog,
@@ -32,7 +53,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { mydas, peekCachedView } from '../api';
 import { ModulesView, type EnabledModules } from './ModulesView';
@@ -42,6 +63,8 @@ interface SettingsViewProps {
   onChangeCurrency: (c: string) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  includeRollover: boolean;
+  onToggleRollover: () => void;
   enabledModules: EnabledModules;
   onToggleModule: (key: keyof EnabledModules) => void;
   refreshToken: number;
@@ -98,6 +121,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeCurrency,
   theme,
   onToggleTheme,
+  includeRollover,
+  onToggleRollover,
   enabledModules,
   onToggleModule,
   refreshToken,
@@ -110,6 +135,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     () => peekCachedView<AccountDefinition>('v_accounts')?.rows ?? [],
   );
   const [editingAccountPath, setEditingAccountPath] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<
+    null | 'accounts' | 'appearance' | 'modules' | 'data'
+  >(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState<AccountKind>('credit_card');
   const [accCurrency, setAccCurrency] = useState(currency);
@@ -125,6 +154,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [interestRate, setInterestRate] = useState('');
   const [goalAmount, setGoalAmount] = useState('');
   const [notes, setNotes] = useState('');
+  const [cardStyle, setCardStyle] = useState<string>('auto');
+  const [gradFrom, setGradFrom] = useState('#5F1EEC');
+  const [gradTo, setGradTo] = useState('#0098E5');
+  const [gradTexture, setGradTexture] = useState<ProceduralTextureId | 'none'>('frosted_paper');
+  const [textureSeed, setTextureSeed] = useState(0);
+  const [openColorStop, setOpenColorStop] = useState<'from' | 'to' | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [reconciling, setReconciling] = useState<AccountDefinition | null>(null);
@@ -145,6 +180,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const resetForm = () => {
     setEditingAccountPath(null);
+    setFormOpen(false);
     setLabel('');
     setInstitution('');
     setCustomInstitutionMode(false);
@@ -158,11 +194,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setInterestRate('');
     setGoalAmount('');
     setNotes('');
+    setCardStyle('auto');
+    setGradFrom('#5F1EEC');
+    setGradTo('#0098E5');
+    setGradTexture('frosted_paper');
+    setTextureSeed(0);
     setAccCurrency(currency);
   };
 
   const startEdit = (acc: AccountDefinition) => {
     setEditingAccountPath(acc.account);
+    setFormOpen(true);
     setLabel(acc.label);
     setKind(acc.kind);
     setAccCurrency(acc.currency);
@@ -178,6 +220,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setInterestRate(acc.interestRate ?? '');
     setGoalAmount(acc.goalAmount ?? '');
     setNotes(acc.notes ?? '');
+    const savedStyle = acc.cardStyle ?? 'auto';
+    setCardStyle(savedStyle);
+    const decoded = decodeCustomCardStyle(savedStyle);
+    if (decoded) {
+      setGradFrom(decoded.from);
+      setGradTo(decoded.to);
+      setGradTexture(decoded.texture);
+      setTextureSeed(decoded.seed ?? 0);
+    } else {
+      const idx = savedStyle.lastIndexOf('~');
+      setTextureSeed(idx !== -1 ? Number(savedStyle.slice(idx + 1)) || 0 : 0);
+    }
   };
 
   const handleSaveAccount = async (e: React.FormEvent) => {
@@ -217,6 +271,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         institution: institution || undefined,
         last4: last4 || undefined,
         creditLimit: kind === 'credit_card' ? creditLimit || undefined : undefined,
+        cardStyle: kind === 'credit_card' && cardStyle !== 'auto' ? cardStyle : undefined,
         statementDay: kind === 'credit_card' ? statementDay || undefined : undefined,
         dueDay: kind === 'credit_card' ? dueDay || undefined : undefined,
         apr: kind === 'credit_card' ? apr || undefined : undefined,
@@ -264,94 +319,151 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const sameCurAccounts = accounts.filter((a) => a.currency === currency);
   const creditCards = accounts.filter((a) => a.kind === 'credit_card');
   const assetAccounts = accounts.filter((a) => a.kind !== 'credit_card');
+  const enabledCount = Object.values(enabledModules).filter(Boolean).length;
+  const totalModulesCount = Object.keys(enabledModules).length;
 
-  let liquidAssets = '0.00';
-  let cardDebt = '0.00';
-  for (const acc of sameCurAccounts) {
-    const bal = acc.currentBalance ?? '0.00';
-    if (acc.kind === 'credit_card') {
-      const owed = Number(bal) < 0 ? Math.abs(Number(bal)).toFixed(2) : '0.00';
-      cardDebt = addDecimal(cardDebt, owed, 2);
-    } else {
-      liquidAssets = addDecimal(liquidAssets, bal, 2);
-    }
-  }
-  const netBalance = subDecimal(liquidAssets, cardDebt, 2);
+  const hubRows: Array<{
+    id: 'accounts' | 'appearance' | 'modules' | 'data';
+    icon: React.ReactNode;
+    title: string;
+    description: string;
+    summary: string;
+  }> = [
+    {
+      id: 'accounts',
+      icon: <CreditCard className="h-4 w-4 text-accent" strokeWidth={1.75} />,
+      title: 'Accounts & Cards',
+      description: 'Manage banks, credit cards, e-wallets, cash, and opening balances.',
+      summary: `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'} · ${creditCards.length} ${creditCards.length === 1 ? 'card' : 'cards'}`,
+    },
+    {
+      id: 'appearance',
+      icon: <SlidersHorizontal className="h-4 w-4 text-inflow" strokeWidth={1.75} />,
+      title: 'Appearance & Currency',
+      description: 'Theme mode and default reporting currency for KPIs and budgets.',
+      summary: `${theme === 'dark' ? 'Dark' : 'Light'} mode · ${currency}`,
+    },
+    {
+      id: 'modules',
+      icon: <Puzzle className="h-4 w-4 text-caution" strokeWidth={1.75} />,
+      title: 'Modules',
+      description: 'Enable or hide optional dashboard and planning modules.',
+      summary: `${enabledCount} of ${totalModulesCount} enabled`,
+    },
+    {
+      id: 'data',
+      icon: <Database className="h-4 w-4 text-muted-foreground" strokeWidth={1.75} />,
+      title: 'Data, Backups & Logs',
+      description: 'Export ledger backups, rebuild the SQLite cache, or view crash logs.',
+      summary: 'Local-first · ledger.jsonl',
+    },
+  ];
 
-  return (
-    <Tabs defaultValue="accounts" className="space-y-5">
-      <div
-        className="motion-stagger flex flex-wrap items-end justify-between gap-4 border-b pb-5"
-        style={{ '--stagger-index': 0 } as React.CSSProperties}
-      >
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-          <p className="mt-1 font-mono text-[11.5px] text-muted-foreground">
-            Accounts, credit cards, preferences &amp; modules · Canonical ledger
+  // -------------------- HUB OVERVIEW --------------------
+  if (activeSection === null) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6 py-2">
+        <div
+          className="motion-stagger text-center pb-2"
+          style={{ '--stagger-index': 0 } as React.CSSProperties}
+        >
+          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Choose a category below to view details or make changes.
           </p>
         </div>
-        <TabsList>
-          <TabsTrigger value="accounts">Accounts &amp; Cards</TabsTrigger>
-          <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="modules">Modules</TabsTrigger>
-        </TabsList>
+
+        {/* Clean Border-Only Separated Rows (no filled container background) */}
+        <div className="space-y-3">
+          {hubRows.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              onClick={() => setActiveSection(row.id)}
+              className="group/row flex w-full items-center justify-between gap-4 rounded-[10px] border border-border bg-transparent px-5 py-4 text-left transition-colors hover:border-border-strong cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-border bg-transparent">
+                  {row.icon}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-foreground">{row.title}</div>
+                  <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {row.description}
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span className="hidden font-mono text-[11px] text-muted-foreground sm:inline">
+                  {row.summary}
+                </span>
+                <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-foreground" />
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Tabs
+      value={activeSection === 'accounts' ? 'accounts' : activeSection === 'modules' ? 'modules' : 'general'}
+      className={cn(
+        'mx-auto space-y-5',
+        activeSection === 'accounts' ? 'max-w-4xl' : 'max-w-2xl',
+      )}
+    >
+      <div
+        className="motion-stagger flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4"
+        style={{ '--stagger-index': 0 } as React.CSSProperties}
+      >
+        <div className="flex items-center gap-3">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setActiveSection(null);
+              resetForm();
+            }}
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Settings
+          </Button>
+          <span className="text-border">/</span>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {activeSection === 'accounts'
+              ? 'Accounts & Cards'
+              : activeSection === 'appearance'
+                ? 'Appearance & Currency'
+                : activeSection === 'modules'
+                  ? 'Modules'
+                  : 'Data, Backups & Logs'}
+          </h1>
+        </div>
+        {activeSection === 'accounts' && !formOpen && (
+          <Button
+            size="sm"
+            onClick={() => {
+              resetForm();
+              setFormOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Account
+          </Button>
+        )}
       </div>
 
       {/* -------------------- ACCOUNTS & CARDS -------------------- */}
       <TabsContent value="accounts" className="space-y-6 mt-0">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card
-            className="motion-stagger p-4"
-            style={{ '--stagger-index': 1 } as React.CSSProperties}
-          >
-            <div className="text-xs font-medium text-muted-foreground">
-              Liquid &amp; Asset Accounts
-            </div>
-            <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-inflow">
-              {liquidAssets}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-              {currency} across cash, bank &amp; savings
-            </div>
-          </Card>
-          <Card
-            className="motion-stagger p-4"
-            style={{ '--stagger-index': 2 } as React.CSSProperties}
-          >
-            <div className="text-xs font-medium text-muted-foreground">Credit Card Debt</div>
-            <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-outflow">
-              {cardDebt}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-              {creditCards.length} {creditCards.length === 1 ? 'card' : 'cards'} · {currency}
-            </div>
-          </Card>
-          <Card
-            className="motion-stagger p-4"
-            style={{ '--stagger-index': 3 } as React.CSSProperties}
-          >
-            <div className="text-xs font-medium text-muted-foreground">Net Account Balance</div>
-            <div
-              className={cn(
-                'mt-1.5 font-mono text-xl font-semibold tabular-nums',
-                Number(netBalance) >= 0 ? 'text-inflow' : 'text-outflow',
-              )}
-            >
-              {netBalance}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-              assets − credit card owed
-            </div>
-          </Card>
-        </div>
-
+        {formOpen && (
         <Card
           float={false}
-          className="motion-stagger"
-          style={{ '--stagger-index': 4 } as React.CSSProperties}
+          className="motion-stagger relative z-40"
+          style={{ '--stagger-index': 0 } as React.CSSProperties}
         >
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
             <div className="space-y-1">
@@ -362,11 +474,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Fields adapt automatically to the selected account type.
               </CardDescription>
             </div>
-            {editingAccountPath && (
-              <Button variant="outline" size="sm" onClick={resetForm}>
-                Cancel Edit
-              </Button>
-            )}
+            <Button variant="outline" size="sm" onClick={resetForm}>
+              Close
+            </Button>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 xl:items-start">
@@ -700,6 +810,201 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </>
                 )}
 
+                {kind === 'credit_card' && (
+                  <div className="space-y-2.5 sm:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Card Style &amp; Texture
+                      </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1.5 px-2.5 text-[11px]"
+                        onClick={() => {
+                          const nextSeed = textureSeed + 1;
+                          setTextureSeed(nextSeed);
+                          if (cardStyle.startsWith('grad:')) {
+                            setCardStyle(
+                              encodeCustomCardStyle(gradFrom, gradTo, gradTexture, nextSeed),
+                            );
+                          } else {
+                            const base = cardStyle.split('~')[0] || 'auto';
+                            setCardStyle(`${base}~${nextSeed}`);
+                          }
+                        }}
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Regenerate
+                      </Button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <Select
+                        value={
+                          cardStyle.startsWith('grad:') ? 'custom' : cardStyle.split('~')[0] || 'auto'
+                        }
+                        onValueChange={(v) => {
+                          if (v === 'custom') {
+                            setCardStyle(
+                              encodeCustomCardStyle(gradFrom, gradTo, gradTexture, textureSeed),
+                            );
+                          } else {
+                            setCardStyle(textureSeed > 0 ? `${v}~${textureSeed}` : v);
+                          }
+                        }}
+                      >
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue placeholder="Choose card style" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">Auto (Randomized mix)</SelectItem>
+                          {CARD_SURFACE_POOL.map((style) => (
+                            <SelectItem key={style.id} value={style.id}>
+                              <span className="inline-flex items-center gap-2">
+                                <span
+                                  className="inline-block h-3 w-3 rounded-full border border-black/15"
+                                  style={{ background: style.swatch }}
+                                />
+                                <span>{style.label}</span>
+                              </span>
+                            </SelectItem>
+                          ))}
+                          <SelectItem value="custom">Custom Gradient</SelectItem>
+                        </SelectContent>
+                      </Select>
+
+                      {cardStyle.startsWith('grad:') && (
+                        <Select
+                          value={gradTexture}
+                          onValueChange={(v) => {
+                            const nextTex = v as ProceduralTextureId | 'none';
+                            setGradTexture(nextTex);
+                            setCardStyle(
+                              encodeCustomCardStyle(gradFrom, gradTo, nextTex, textureSeed),
+                            );
+                          }}
+                        >
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue placeholder="Choose texture" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">Smooth (No texture)</SelectItem>
+                            <SelectItem value="frosted_paper">Frosted Glass</SelectItem>
+                            <SelectItem value="swirl_sage">Liquid Swirl</SelectItem>
+                            <SelectItem value="antique_gold_foil">Antique Foil</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
+
+                    {cardStyle.startsWith('grad:') && (
+                      <div className="relative z-50 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card-elevated/60 px-3 py-2">
+                        {/* From color swatch + react-colorful popover */}
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenColorStop((prev) => (prev === 'from' ? null : 'from'))
+                            }
+                            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-mono text-foreground transition-colors hover:border-border-strong cursor-pointer"
+                          >
+                            <span
+                              className="h-4 w-4 rounded-sm border border-black/15"
+                              style={{ backgroundColor: gradFrom }}
+                            />
+                            <span className="uppercase">{gradFrom}</span>
+                          </button>
+                          {openColorStop === 'from' && (
+                            <div
+                              className="popover-in fixed-none absolute left-0 top-9 z-[999] space-y-2.5 rounded-xl border border-border bg-background p-3 shadow-2xl"
+                              style={{ opacity: 1 }}
+                              onMouseLeave={() => setOpenColorStop(null)}
+                            >
+                              <HexColorPicker
+                                color={gradFrom}
+                                onChange={(next) => {
+                                  setGradFrom(next);
+                                  setCardStyle(
+                                    encodeCustomCardStyle(next, gradTo, gradTexture, textureSeed),
+                                  );
+                                }}
+                              />
+                              <HexColorInput
+                                prefixed
+                                color={gradFrom}
+                                onChange={(next) => {
+                                  setGradFrom(next);
+                                  if (/^#[0-9a-fA-F]{6}$/.test(next)) {
+                                    setCardStyle(
+                                      encodeCustomCardStyle(next, gradTo, gradTexture, textureSeed),
+                                    );
+                                  }
+                                }}
+                                className="h-7 w-full rounded-md border border-input bg-card px-2 font-mono text-xs uppercase text-foreground focus:border-ring focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <span
+                          className="h-2.5 flex-1 min-w-[60px] rounded-full border border-black/10"
+                          style={{
+                            background: `linear-gradient(90deg, ${gradFrom} 0%, ${gradTo} 100%)`,
+                          }}
+                        />
+
+                        {/* To color swatch + react-colorful popover */}
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenColorStop((prev) => (prev === 'to' ? null : 'to'))
+                            }
+                            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-mono text-foreground transition-colors hover:border-border-strong cursor-pointer"
+                          >
+                            <span
+                              className="h-4 w-4 rounded-sm border border-black/15"
+                              style={{ backgroundColor: gradTo }}
+                            />
+                            <span className="uppercase">{gradTo}</span>
+                          </button>
+                          {openColorStop === 'to' && (
+                            <div
+                              className="popover-in absolute right-0 top-9 z-[999] space-y-2.5 rounded-xl border border-border bg-background p-3 shadow-2xl"
+                              style={{ opacity: 1 }}
+                              onMouseLeave={() => setOpenColorStop(null)}
+                            >
+                              <HexColorPicker
+                                color={gradTo}
+                                onChange={(next) => {
+                                  setGradTo(next);
+                                  setCardStyle(
+                                    encodeCustomCardStyle(gradFrom, next, gradTexture, textureSeed),
+                                  );
+                                }}
+                              />
+                              <HexColorInput
+                                prefixed
+                                color={gradTo}
+                                onChange={(next) => {
+                                  setGradTo(next);
+                                  if (/^#[0-9a-fA-F]{6}$/.test(next)) {
+                                    setCardStyle(
+                                      encodeCustomCardStyle(gradFrom, next, gradTexture, textureSeed),
+                                    );
+                                  }
+                                }}
+                                className="h-7 w-full rounded-md border border-input bg-card px-2 font-mono text-xs uppercase text-foreground focus:border-ring focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {(kind === 'cash' ||
                   kind === 'ewallet' ||
                   kind === 'investment' ||
@@ -751,6 +1056,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       : openingBalance.trim() || '0.00'
                   }
                   creditLimit={kind === 'credit_card' ? creditLimit : undefined}
+                  cardStyle={kind === 'credit_card' ? cardStyle : undefined}
                   interestRate={kind === 'savings' ? interestRate : undefined}
                   goalAmount={kind === 'savings' ? goalAmount : undefined}
                 />
@@ -771,24 +1077,86 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </CardContent>
         </Card>
+        )}
 
         {creditCards.length > 0 && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Credit Cards</h2>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                Hover or click a card to fan &amp; inspect
-              </span>
-            </div>
-            <CreditCardFan
-              cards={creditCards}
-              onAdjust={(card, owed) => {
-                setReconciling(card);
-                setReconcileTarget(owed);
-                setReconcileDate(todayIso());
-              }}
-              onEdit={startEdit}
-            />
+            <h2 className="text-sm font-semibold">Credit Cards</h2>
+            <Card float={false} className="overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Card</TableHead>
+                    <TableHead>Institution</TableHead>
+                    <TableHead>Billing Cycle</TableHead>
+                    <TableHead className="text-right">Limit</TableHead>
+                    <TableHead className="text-right">Owed</TableHead>
+                    <TableHead className="w-32" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {creditCards.map((card) => {
+                    const balNum = Number(card.currentBalance ?? '0');
+                    const owedStr = balNum < 0 ? Math.abs(balNum).toFixed(2) : '0.00';
+                    const cycleParts: string[] = [];
+                    if (card.statementDay) cycleParts.push(`Stmt ${card.statementDay}`);
+                    if (card.dueDay) cycleParts.push(`Due ${card.dueDay}`);
+                    return (
+                      <TableRow key={card.account}>
+                        <TableCell>
+                          <div className="flex items-center gap-2.5">
+                            <BrandLogo
+                              institution={card.institution}
+                              label={card.label}
+                              kind="credit_card"
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-medium text-foreground">{card.label}</div>
+                              {card.last4 && (
+                                <div className="font-mono text-[10.5px] text-muted-foreground">
+                                  •••• {card.last4}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {card.institution || '—'}
+                        </TableCell>
+                        <TableCell className="font-mono text-[11px] text-muted-foreground">
+                          {cycleParts.length > 0 ? cycleParts.join(' · ') : '—'}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                          {card.creditLimit ?? '—'}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs font-medium tabular-nums text-outflow">
+                          {owedStr} {card.currency}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setReconciling(card);
+                                setReconcileTarget(owedStr);
+                                setReconcileDate(todayIso());
+                              }}
+                            >
+                              Adjust
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={() => startEdit(card)}>
+                              Edit
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Card>
           </div>
         )}
 
@@ -926,88 +1294,126 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </Dialog>
       </TabsContent>
 
-      {/* -------------------- GENERAL -------------------- */}
-      <TabsContent value="general" className="space-y-3 mt-0">
-        <Card
-          className="motion-stagger flex items-center justify-between gap-6 p-5"
-          style={{ '--stagger-index': 0 } as React.CSSProperties}
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold">Appearance</h3>
-            <p className="text-xs text-muted-foreground">
-              Switch between light and dark semantic token palettes defined in DESIGN.md.
-            </p>
-          </div>
-          <Button variant="outline" onClick={onToggleTheme}>
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          </Button>
-        </Card>
+      {/* -------------------- APPEARANCE / DATA -------------------- */}
+      <TabsContent value="general" className="space-y-3 mt-0 max-w-3xl">
+        {activeSection === 'appearance' ? (
+          <>
+            <Card float={false} className="flex items-center justify-between gap-6 p-5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Appearance</h3>
+                <p className="text-xs text-muted-foreground">
+                  Switch between Marble White light mode and Charcoal dark mode.
+                </p>
+              </div>
+              <Button variant="outline" onClick={onToggleTheme}>
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+              </Button>
+            </Card>
 
-        <Card
-          className="motion-stagger flex items-center justify-between gap-6 p-5"
-          style={{ '--stagger-index': 1 } as React.CSSProperties}
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold">Default Reporting Currency</h3>
-            <p className="text-xs text-muted-foreground">
-              Used across Dashboard KPIs, Budget planning, and new account forms.
-            </p>
-          </div>
-          <Select
-            value={currency}
-            onValueChange={(v) => {
-              onChangeCurrency(v);
-              onNotify(`Default currency set to ${v}`);
-            }}
-          >
-            <SelectTrigger className="w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {COMMON_CURRENCIES.map((c) => (
-                <SelectItem key={c} value={c}>
-                  {c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Card>
+            <Card float={false} className="flex items-center justify-between gap-6 p-5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Default Reporting Currency</h3>
+                <p className="text-xs text-muted-foreground">
+                  Used across Overview KPIs, Budget planning, and new account forms.
+                </p>
+              </div>
+              <Select
+                value={currency}
+                onValueChange={(v) => {
+                  onChangeCurrency(v);
+                  onNotify(`Default currency set to ${v}`);
+                }}
+              >
+                <SelectTrigger className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {COMMON_CURRENCIES.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Card>
 
-        <Card
-          className="motion-stagger flex items-center justify-between gap-6 p-5"
-          style={{ '--stagger-index': 2 } as React.CSSProperties}
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold">Canonical Ledger &amp; Read Cache</h3>
-            <p className="font-mono text-[11px] text-muted-foreground">
-              Source of truth: data/ledger.jsonl
-              <br />
-              Disposable cache: data/index.sqlite
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={async () => {
-                const res = await window.mydasWindow?.exportBackup();
-                if (!res) return;
-                if (res.ok) {
-                  onNotify(`Backup exported to ${res.path}`);
-                } else if (!res.canceled) {
-                  onNotify(`Backup failed: ${res.error ?? 'Unknown error'}`);
-                }
-              }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Backup
-            </Button>
-            <Button onClick={onRebuildIndex} disabled={rebuilding}>
-              <RefreshCw className={cn('h-3.5 w-3.5', rebuilding && 'animate-spin')} />
-              {rebuilding ? 'Rebuilding…' : 'Rebuild Index'}
-            </Button>
-          </div>
-        </Card>
+            <Card float={false} className="flex items-center justify-between gap-6 p-5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Unspent Balance Rollover</h3>
+                <p className="text-xs text-muted-foreground">
+                  Show unspent balance carried over from the prior month (or kept / unspent surplus)
+                  in the Overview Cash Flow Sankey diagram.
+                </p>
+              </div>
+              <Button
+                variant={includeRollover ? 'default' : 'outline'}
+                onClick={() => {
+                  onToggleRollover();
+                  onNotify(
+                    !includeRollover
+                      ? 'Unspent balance rollover enabled'
+                      : 'Unspent balance rollover disabled',
+                  );
+                }}
+              >
+                {includeRollover ? 'Enabled' : 'Disabled'}
+              </Button>
+            </Card>
+          </>
+        ) : (
+          <>
+            <Card float={false} className="flex flex-wrap items-center justify-between gap-6 p-5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Ledger &amp; Read Cache</h3>
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  Source of truth: data/ledger.jsonl
+                  <br />
+                  Disposable cache: data/index.sqlite
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    const res = await window.mydasWindow?.exportBackup();
+                    if (!res) return;
+                    if (res.ok) {
+                      onNotify(`Backup exported to ${res.path}`);
+                    } else if (!res.canceled) {
+                      onNotify(`Backup failed: ${res.error ?? 'Unknown error'}`);
+                    }
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Backup
+                </Button>
+                <Button onClick={onRebuildIndex} disabled={rebuilding}>
+                  <RefreshCw className={cn('h-3.5 w-3.5', rebuilding && 'animate-spin')} />
+                  {rebuilding ? 'Rebuilding…' : 'Rebuild Index'}
+                </Button>
+              </div>
+            </Card>
+
+            <Card float={false} className="flex items-center justify-between gap-6 p-5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Crash Logs</h3>
+                <p className="text-xs text-muted-foreground">
+                  Unexpected errors are automatically saved to <code className="font-mono">logs/crash.log</code>.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void window.mydasWindow?.openCrashLogs();
+                }}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Open Logs Folder
+              </Button>
+            </Card>
+          </>
+        )}
       </TabsContent>
 
       {/* -------------------- MODULES -------------------- */}
